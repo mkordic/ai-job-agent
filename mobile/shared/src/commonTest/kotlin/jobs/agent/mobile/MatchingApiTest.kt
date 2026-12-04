@@ -29,7 +29,7 @@ class MatchingApiTest {
 
     private val runFixture = """
         {"status":"succeeded","trigger":"after_discovery","requestedAt":"2026-12-04T10:00:00Z","finishedAt":"2026-12-04T10:01:00Z",
-         "summary":{"assessed":3,"notAssessable":1,"remaining":0,"budgetExhausted":false,"costUsd":0.032}}
+         "summary":{"assessed":3,"notAssessable":1,"remaining":0,"budgetExhausted":false,"costUsd":0.032},"failure":null}
     """.trimIndent()
 
     @Test
@@ -94,6 +94,7 @@ class MatchingApiTest {
             val latest = assertNotNull(api.latestMatching("session"))
             assertEquals("after_discovery", latest.trigger)
             assertEquals(MatchingSummary(3, 1, 0, false, 0.032), latest.summary)
+            assertNull(latest.failure)
         }
         assertEquals(
             listOf(

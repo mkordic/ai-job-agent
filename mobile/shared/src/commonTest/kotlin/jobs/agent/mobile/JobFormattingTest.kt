@@ -68,6 +68,19 @@ class JobFormattingTest {
         )
         assertEquals("Assessed 3 · could not assess 1 · waiting 16 · cost $0.03 · monthly AI limit reached", matchingSummaryLine(run.summary!!))
         assertEquals("Assessed 0 · could not assess 0 · waiting 0 · cost $0.00", matchingSummaryLine(MatchingSummary(0, 0, 0, false, 0.0)))
+        assertNull(runFailureMessage(run))
+    }
+
+    @Test
+    fun failedRunsExplainWhy() {
+        fun failed(code: String?) = runFailureMessage(MatchingRun("failed", "on_demand", "2026-12-04T10:00:00Z", "2026-12-04T10:01:00Z", failure = code))
+        assertEquals("Anthropic rejected your API key. Store a new key in the Matching tab.", failed("key_rejected"))
+        assertEquals("Anthropic refused the request. Check the spend limit and billing in your Anthropic console.", failed("provider_rejected"))
+        assertEquals("Anthropic could not be reached after several attempts. Try again later.", failed("provider_unavailable"))
+        assertEquals("Store your Anthropic API key in the Matching tab first.", failed("key_missing"))
+        assertEquals("AI ranking stopped because of an error on the server. Try again later.", failed("internal_error"))
+        assertEquals("AI ranking stopped because of an error on the server. Try again later.", failed(null), "Older servers send no code")
+        assertNull(runFailureMessage(MatchingRun("queued", "on_demand", "2026-12-04T10:00:00Z", failure = "key_rejected")))
     }
 
     @Test

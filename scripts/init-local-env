@@ -22,7 +22,8 @@ fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_APPEND, 0o600)
 with os.fdopen(fd, "r+") as env:
     content = env.read()
     present = {
-        line.split("=", 1)[0].strip()
+        # "export NAME=value" defines NAME as well; Compose and shells both accept that form.
+        line.split("=", 1)[0].strip().removeprefix("export").strip()
         for line in content.splitlines()
         if "=" in line and not line.lstrip().startswith("#")
     }

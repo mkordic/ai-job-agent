@@ -17,6 +17,7 @@ import jobs.agent.ai.StructuredRequest
 import jobs.agent.ai.TokenUsage
 import jobs.agent.matching.MatchPrompt
 import kotlin.test.*
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -36,12 +37,14 @@ class AnthropicProviderTest {
         @Volatile var status = HttpStatusCode.OK
         @Volatile var body = ""
         @Volatile var headers = emptyMap<String, String>()
+        @Volatile var delayMillis = 0L
 
         private val server = embeddedServer(CIO, host = "127.0.0.1", port = 0) {
             routing {
                 post("/v1/messages") {
                     val headers = call.request.headers
                     requests += Captured(headers["Authorization"], headers["x-api-key"], Json.parseToJsonElement(call.receiveText()).jsonObject)
+                    if (delayMillis > 0) delay(delayMillis)
                     this@FakeMessagesApi.headers.forEach { (k, v) -> call.response.header(k, v) }
                     call.respondText(body, ContentType.Application.Json, status)
                 }
@@ -137,9 +140,21 @@ class AnthropicProviderTest {
     }
 
     @Test
-    fun anUnreachableEndpointIsAnUnknownOutcome() {
+    fun aConnectionThatNeverOpensIsNotBilled() {
+        // Nothing listens on the discard port, so the request never leaves this machine.
         val session = AnthropicProvider("http://127.0.0.1:9", timeout = Duration.ofSeconds(2)).open("sk-ant-test-user-key-0001")
+        assertIs<AiFailure.Unavailable>(assertFailsWith<AiFailure> { runBlocking { session.complete(request) } })
+        session.close()
+    }
+
+    @Test
+    fun aResponseThatNeverArrivesIsAnUnknownOutcome(): Unit = FakeMessagesApi().use { api ->
+        // The request was delivered, so the provider may have run and billed it.
+        api.body = message("end_turn", """{"criteria":[],"salary":{}}""")
+        api.delayMillis = 5_000
+        val session = AnthropicProvider(api.base, timeout = Duration.ofSeconds(1)).open("sk-ant-test-user-key-0001")
         assertIs<AiFailure.OutcomeUnknown>(assertFailsWith<AiFailure> { runBlocking { session.complete(request) } })
+        assertEquals(1, api.requests.size, "The timed-out request reached the provider once")
         session.close()
     }
 }

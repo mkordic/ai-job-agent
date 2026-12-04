@@ -111,11 +111,17 @@ internal fun MatchingProfileEditor(api: MatchingApi, token: String, onExpired: (
         message?.let { Text(it) }
         return
     }
+    // Click handlers act only when the row they were drawn for is still at that position, so a click that arrives
+    // after another removal cannot change or remove a different criterion.
+    fun replace(index: Int, drawn: Criterion, change: (Criterion) -> Criterion) {
+        if (rows.getOrNull(index) === drawn) rows[index] = change(drawn)
+    }
     rows.forEachIndexed { index, criterion ->
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             OutlinedTextField(
                 criterion.text,
-                { rows[index] = rows[index].copy(text = it.take(160)) },
+                // Keystrokes can arrive before the next recomposition, so text edits only check that the row exists.
+                { text -> rows.getOrNull(index)?.let { rows[index] = it.copy(text = text.take(160)) } },
                 enabled = !busy,
                 singleLine = true,
                 label = { Text("Criterion ${index + 1}") },
@@ -124,17 +130,17 @@ internal fun MatchingProfileEditor(api: MatchingApi, token: String, onExpired: (
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilterChip(
                     selected = criterion.importance == Criterion.MUST_HAVE,
-                    onClick = { rows[index] = rows[index].copy(importance = Criterion.MUST_HAVE) },
+                    onClick = { replace(index, criterion) { it.copy(importance = Criterion.MUST_HAVE) } },
                     enabled = !busy,
                     label = { Text("Must-have") },
                 )
                 FilterChip(
                     selected = criterion.importance == Criterion.NICE_TO_HAVE,
-                    onClick = { rows[index] = rows[index].copy(importance = Criterion.NICE_TO_HAVE) },
+                    onClick = { replace(index, criterion) { it.copy(importance = Criterion.NICE_TO_HAVE) } },
                     enabled = !busy,
                     label = { Text("Nice to have") },
                 )
-                TextButton(enabled = !busy, onClick = { rows.removeAt(index) }) { Text("Remove") }
+                TextButton(enabled = !busy, onClick = { if (rows.getOrNull(index) === criterion) rows.removeAt(index) }) { Text("Remove") }
             }
         }
     }
@@ -396,6 +402,7 @@ internal fun MatchingPanel(
             current != null -> {
                 Text(runStatusLine(current), style = MaterialTheme.typography.bodySmall)
                 current.summary?.let { Text(matchingSummaryLine(it), style = MaterialTheme.typography.bodySmall) }
+                runFailureMessage(current)?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
             }
             loaded -> Text("No AI ranking yet. Jobs are ranked after each discovery once matching is set up.", style = MaterialTheme.typography.bodySmall)
         }

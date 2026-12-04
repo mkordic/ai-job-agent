@@ -188,9 +188,10 @@ class PostgresTaskQueue(
         result = getString("result")?.let { Json.decodeFromString(JsonObject.serializer(), it) },
         createdAt = getTimestamp("created_at").toInstant(),
         finishedAt = getTimestamp("finished_at")?.toInstant(),
+        lastError = getString("last_error"),
     )
 
     private companion object {
-        const val VIEW_COLUMNS = "id, status, payload::text AS payload, result::text AS result, created_at, finished_at"
+        const val VIEW_COLUMNS = "id, status, payload::text AS payload, result::text AS result, created_at, finished_at, last_error"
     }
 }

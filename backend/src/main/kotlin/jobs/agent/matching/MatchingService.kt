@@ -99,7 +99,7 @@ class MatchingService(
         val current = withContext(Dispatchers.IO) { settings.settings(userId) }
         val model = AiCatalog.model(current.provider, current.model) ?: throw MatchingNotReady(NOT_READY_AI)
         val provider = providers[current.provider] ?: throw MatchingNotReady(NOT_READY_AI)
-        val apiKey = withContext(Dispatchers.IO) { keys.reveal(userId, current.provider) } ?: throw MatchingNotReady("key_unreadable")
+        val key = withContext(Dispatchers.IO) { keys.reveal(userId, current.provider) } ?: throw MatchingNotReady("key_unreadable")
         val context = profile.contextKey()
         val shared = MatchPrompt.criteriaBlock(profile.criteria)
         val candidates = withContext(Dispatchers.IO) {
@@ -111,8 +111,13 @@ class MatchingService(
         var notAssessable = 0
         var costMicros = 0L
         var exhausted = false
-        provider.open(apiKey).use { session ->
+        provider.open(key.value).use { session ->
             for (candidate in candidates) {
+                // Removing the key or changing the criteria takes effect before the next call, not after the run.
+                if (!withContext(Dispatchers.IO) { stillCurrent(userId, current.provider, key.version, context) }) {
+                    log.atInfo().log("Matching run stopped because the key or the criteria changed")
+                    break
+                }
                 val prepared = MatchPrompt.prepare(candidate.posting)
                 val request = StructuredRequest(
                     model = model.id,
@@ -135,7 +140,7 @@ class MatchingService(
                     exhausted = true
                     break
                 }
-                val reply = call(userId, provider.id, reservation) { session.complete(request) }
+                val reply = call(userId, provider.id, key.version, reservation) { session.complete(request) }
                 // Fallbacks are not enabled, so the requested model served the call. Prefer its catalog price if it differs.
                 val price = AiCatalog.model(provider.id, reply.model)?.price ?: model.price
                 val actual = Costs.actualCost(price, reply.usage)
@@ -156,15 +161,21 @@ class MatchingService(
         return MatchingSummary(assessed, notAssessable, remaining, exhausted, Costs.usd(costMicros))
     }
 
+    /** The run continues only while the key it opened and the criteria it assesses are still the user's current ones. */
+    private fun stillCurrent(userId: UUID, provider: String, keyVersion: String, context: ByteArray): Boolean =
+        keys.isCurrent(userId, provider, keyVersion) && profiles.matchingProfile(userId).contextKey().contentEquals(context)
+
     /** Ends the reservation according to whether the provider may have billed the failed call. */
-    private suspend fun call(userId: UUID, provider: String, reservation: Reservation, block: suspend () -> StructuredReply): StructuredReply {
+    private suspend fun call(
+        userId: UUID, provider: String, keyVersion: String, reservation: Reservation, block: suspend () -> StructuredReply,
+    ): StructuredReply {
         try {
             return block()
         } catch (e: AiFailure) {
             withContext(Dispatchers.IO + NonCancellable) {
                 if (e is AiFailure.OutcomeUnknown) ledger.settle(reservation, null, reservation.amountMicros, OUTCOME_UNKNOWN)
                 else ledger.release(reservation, e::class.simpleName.orEmpty().lowercase())
-                if (e is AiFailure.CredentialRejected) keys.markRejected(userId, provider)
+                if (e is AiFailure.CredentialRejected) keys.markRejected(userId, provider, keyVersion)
             }
             throw e
         } catch (e: Throwable) {
@@ -176,7 +187,7 @@ class MatchingService(
 
     private fun assess(candidate: MatchCandidate, profile: MatchingProfile, prepared: PreparedPosting, reply: StructuredReply, spendId: Long): MatchRecord {
         val assessment = reply.text?.takeIf { reply.stop == StopKind.Completed }
-            ?.let { MatchValidator.validate(it, profile.criteria, prepared.text) }
+            ?.let { MatchValidator.validate(it, profile.criteria, prepared.quotable) }
         if (assessment == null) {
             log.atWarn().addKeyValue("stop", reply.stop).addKeyValue("job", candidate.jobId).log("Assessment not usable")
             return notAssessable(candidate, prepared.truncated, reply.model, spendId)

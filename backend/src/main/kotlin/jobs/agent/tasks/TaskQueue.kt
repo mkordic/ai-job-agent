@@ -34,6 +34,8 @@ data class TaskView(
     val result: JsonObject?,
     val createdAt: Instant,
     val finishedAt: Instant?,
+    /** The handler's last error. Handlers decide what of it, if anything, reaches users. */
+    val lastError: String? = null,
 )
 
 sealed interface TaskOutcome {

@@ -22,8 +22,11 @@ data class PostingFacts(
     val description: String,
 )
 
-/** The exact posting text sent to the model. Evidence must quote it. */
-data class PreparedPosting(val text: String, val truncated: Boolean)
+/**
+ * The exact posting text sent to the model. Evidence is verified against [quotable]: the same text in which the
+ * service's own placeholders and markers cannot be quoted, so every accepted quote comes from the listing.
+ */
+data class PreparedPosting(val text: String, val truncated: Boolean, val quotable: String)
 
 /** Builds the assessment request. Changing the wording or schema requires a new [VERSION]. */
 object MatchPrompt {
@@ -97,19 +100,28 @@ object MatchPrompt {
     fun prepare(posting: PostingFacts): PreparedPosting {
         val description = posting.description.trim()
         val truncated = description.length > MAX_DESCRIPTION_CHARS
-        val shown = if (truncated) cut(description, MAX_DESCRIPTION_CHARS) + "\n[Description shortened]" else description
-        val text = buildString {
+        val shown = if (truncated) cut(description, MAX_DESCRIPTION_CHARS) else description
+        // [synthetic] wraps wording that the service adds. It is sent as is and made unquotable for verification.
+        fun render(synthetic: (String) -> String) = buildString {
             appendLine("Title: ${posting.title}")
             appendLine("Company: ${posting.companyName}")
             posting.employmentType?.let { appendLine("Employment type: $it") }
             if (posting.seniority.isNotEmpty()) appendLine("Seniority: ${posting.seniority.joinToString(", ")}")
-            appendLine("Location restrictions: ${posting.locationRestrictions.joinToString(", ").ifEmpty { "none stated" }}")
-            posting.salary?.let { appendLine("Listed salary: ${it.min?.toPlainString() ?: "?"} to ${it.max?.toPlainString() ?: "?"} ${it.currency} ${it.period.wire}") }
+            appendLine("Location restrictions: ${posting.locationRestrictions.joinToString(", ").ifEmpty { synthetic("none stated") }}")
+            posting.salary?.let {
+                val min = it.min?.toPlainString() ?: synthetic("?")
+                val max = it.max?.toPlainString() ?: synthetic("?")
+                appendLine("Listed salary: $min to $max ${it.currency} ${it.period.wire}")
+            }
             appendLine("Description:")
             append(shown)
+            if (truncated) append("\n").append(synthetic("[Description shortened]"))
         }
-        return PreparedPosting(neutralizeTags(text), truncated)
+        return PreparedPosting(neutralizeTags(render { it }), truncated, neutralizeTags(render { UNQUOTABLE }))
     }
+
+    /** A noncharacter that never occurs in a quote, so a quote cannot include or span the service's own wording. */
+    private const val UNQUOTABLE = "\uFFFF"
 
     fun subject(prepared: PreparedPosting) = "<posting>\n${prepared.text}\n</posting>"
 

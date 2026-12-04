@@ -152,6 +152,17 @@ internal fun notReadyMessage(code: String): String = when (code) {
     else -> "AI ranking cannot start yet ($code)."
 }
 
+/** Why the latest ranking failed, or null when it did not fail. */
+internal fun runFailureMessage(run: MatchingRun): String? {
+    if (run.status != "failed") return null
+    return when (val code = run.failure) {
+        "provider_rejected" -> "Anthropic refused the request. Check the spend limit and billing in your Anthropic console."
+        "provider_unavailable" -> "Anthropic could not be reached after several attempts. Try again later."
+        "matching_profile_empty", "ai_not_configured", "key_missing", "key_rejected", "key_unreadable" -> notReadyMessage(code)
+        else -> "AI ranking stopped because of an error on the server. Try again later."
+    }
+}
+
 /** A monthly AI limit as typed by the user. */
 internal sealed interface LimitInput {
     /** Blank input. AI calls stay disabled. */

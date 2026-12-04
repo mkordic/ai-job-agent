@@ -169,7 +169,7 @@ class MatchingIntegrationTest {
         h.db.execute("INSERT INTO api_credential (user_id, provider, ciphertext, nonce, master_key_id, hint) " +
             "SELECT '$bobId', provider, ciphertext, nonce, master_key_id, hint FROM api_credential WHERE user_id = '$aliceId'")
         assertNull(h.vault.reveal(bobId, "anthropic"), "A copied ciphertext does not open for another user")
-        assertEquals(aliceKey, h.vault.reveal(aliceId, "anthropic"))
+        assertEquals(aliceKey, h.vault.reveal(aliceId, "anthropic")?.value)
 
         val queued = client.post("/v1/me/matching-runs") { bearerAuth(alice) }
         assertEquals(HttpStatusCode.Accepted, queued.status)
@@ -191,6 +191,8 @@ class MatchingIntegrationTest {
         assertEquals("ai_extracted", top.salary!!.provenance)
         assertEquals("USD 120,000 - 140,000 per year", top.salary!!.evidence)
         assertNull(inbox.items[0].salary, "Listing fields stay as the source states them")
+        assertTrue(inbox.items[0].reasons.none { it.code == FilterReason.SALARY_UNDISCLOSED }, "Extracted pay replaces the undisclosed note")
+        assertTrue(inbox.items[2].reasons.any { it.code == FilterReason.SALARY_UNDISCLOSED }, "Without extracted pay the note stays")
         val second = inbox.items[1].match!!
         assertEquals(83, second.score, "Must-have 3 and listed salary 2 of 6 points")
         assertEquals(listOf("met", "unknown"), second.criteria.map { it.verdict }, "An invented quote becomes unknown")
@@ -299,7 +301,7 @@ class MatchingIntegrationTest {
         h.db.execute("UPDATE task SET run_at = now() WHERE status = 'pending'")
         h.provider.respond = { throw AiFailure.CredentialRejected("Key rejected") }
         h.worker.runOnce()
-        assertEquals("failed", client.latestRun(dave).status)
+        assertEquals("failed" to "key_rejected", client.latestRun(dave).let { it.status to it.failure })
         assertEquals("rejected", client.settings(dave).key.status)
         assertEquals("key_rejected", client.problem(dave))
         assertEquals(0, h.db.count("SELECT count(*) FROM ai_spend WHERE status = 'reserved'"))
@@ -307,9 +309,14 @@ class MatchingIntegrationTest {
         // Storing the key again reactivates it. Deleting it stops matching and keeps the spend history.
         client.putJson(dave, "/v1/me/ai-key", """{"provider":"anthropic","apiKey":"sk-ant-test-dave-key-0001-wxyz"}""")
         assertEquals("active", client.settings(dave).key.status)
+        h.provider.respond = { throw AiFailure.RequestRejected("Provider spend cap reached") }
+        client.post("/v1/me/matching-runs") { bearerAuth(dave) }
+        h.worker.runOnce()
+        assertEquals("failed" to "provider_rejected", client.latestRun(dave).let { it.status to it.failure }, "Provider details stay internal")
+        assertEquals("active", client.settings(dave).key.status, "Other rejections leave the key active")
         assertEquals(HttpStatusCode.OK, client.delete("/v1/me/ai-key") { bearerAuth(dave) }.status)
         assertEquals("key_missing", client.problem(dave))
-        assertEquals(3, h.db.count("SELECT count(*) FROM ai_spend"))
+        assertEquals(4, h.db.count("SELECT count(*) FROM ai_spend"))
         assertEquals(HttpStatusCode.BadRequest,
             client.putJson(dave, "/v1/me/ai-settings", """{"provider":"anthropic","model":"gpt-x","monthlyLimitUsd":1}""").status)
         assertEquals(HttpStatusCode.BadRequest,
@@ -318,6 +325,45 @@ class MatchingIntegrationTest {
         val rankCursor = client.jobs(dave, "inbox", limit = 1).nextCursor!!
         assertEquals(HttpStatusCode.BadRequest, client.get("/v1/me/jobs?sort=recent&cursor=$rankCursor") { bearerAuth(dave) }.status,
             "A cursor is valid only with its sort")
+    }
+
+    @Test
+    fun aRunStopsWhenTheKeyOrCriteriaChangeAndALateRejectionSparesANewKey() = harness { h ->
+        val erin = signIn("erin")
+        val erinId = h.db.userId("erin")
+        h.seed(erinId, kotlinRemote, javaOnly, berlin)
+        client.putJson(erin, "/v1/me/matching-profile", Json.encodeToString(profile))
+        client.putJson(erin, "/v1/me/ai-settings", """{"provider":"anthropic","model":"claude-opus-5-5","monthlyLimitUsd":10}""")
+        client.putJson(erin, "/v1/me/ai-key", """{"provider":"anthropic","apiKey":"sk-ant-test-erin-key-0000-aaaa"}""")
+
+        // Removing the key during a call stops the run before the next call.
+        h.provider.respond = { request -> h.vault.delete(erinId, "anthropic"); scripted(request) }
+        client.post("/v1/me/matching-runs") { bearerAuth(erin) }
+        h.worker.runOnce()
+        assertEquals(1, h.provider.calls.size)
+        assertEquals(MatchingSummary(assessed = 1, notAssessable = 0, remaining = 2, budgetExhausted = false, costUsd = 0.008),
+            client.latestRun(erin).summary)
+
+        // Changing the criteria during a call stops the run too. Nothing is current for the new criteria yet.
+        client.putJson(erin, "/v1/me/ai-key", """{"provider":"anthropic","apiKey":"sk-ant-test-erin-key-0001-bbbb"}""")
+        val narrowed = profile.copy(salaryExpectation = null)
+        h.provider.respond = { request -> h.matching.replace(erinId, narrowed); scripted(request) }
+        client.post("/v1/me/matching-runs") { bearerAuth(erin) }
+        h.worker.runOnce()
+        assertEquals(2, h.provider.calls.size)
+        assertEquals(3, h.matching.pending(erinId, narrowed.contextKey()))
+
+        // A 401 for a key that was replaced while the call ran rejects only the old key.
+        h.provider.respond = {
+            h.vault.store(erinId, "anthropic", "sk-ant-test-erin-key-0002-cccc")
+            throw AiFailure.CredentialRejected("Key rejected")
+        }
+        client.post("/v1/me/matching-runs") { bearerAuth(erin) }
+        h.worker.runOnce()
+        assertEquals("failed" to "key_rejected", client.latestRun(erin).let { it.status to it.failure })
+        assertEquals("active" to "cccc", client.settings(erin).key.let { it.status to it.hint })
+        assertEquals("sk-ant-test-erin-key-0002-cccc", h.vault.reveal(erinId, "anthropic")?.value)
+        assertEquals(0, h.db.count("SELECT count(*) FROM ai_spend WHERE status = 'reserved'"))
     }
 
     private object NoLimiter : RateLimiter {

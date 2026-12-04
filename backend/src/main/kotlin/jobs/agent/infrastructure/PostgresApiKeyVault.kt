@@ -1,10 +1,12 @@
 package jobs.agent.infrastructure
 
+import java.util.HexFormat
 import java.util.UUID
 import javax.sql.DataSource
 import jobs.agent.ai.ApiKeyVault
 import jobs.agent.ai.KeyState
 import jobs.agent.ai.KeyStatus
+import jobs.agent.ai.RevealedKey
 import jobs.agent.ai.SecretsUnavailable
 import jobs.agent.security.SecretBox
 import jobs.agent.security.SecretUnreadable
@@ -55,7 +57,7 @@ class PostgresApiKeyVault(private val database: DataSource, private val box: Sec
         }
     }
 
-    override fun reveal(userId: UUID, provider: String): String? {
+    override fun reveal(userId: UUID, provider: String): RevealedKey? {
         val box = box ?: return null
         val sealed = database.connection.use { db ->
             db.prepareStatement("""
@@ -68,18 +70,29 @@ class PostgresApiKeyVault(private val database: DataSource, private val box: Sec
         } ?: return null
         return try {
             val plaintext = box.open(sealed, associatedData(userId, provider))
-            String(plaintext, Charsets.UTF_8).also { plaintext.fill(0) }
+            RevealedKey(String(plaintext, Charsets.UTF_8), HexFormat.of().formatHex(sealed.nonce)).also { plaintext.fill(0) }
         } catch (_: SecretUnreadable) {
             log.atWarn().addKeyValue("provider", provider).log("Stored API key cannot be decrypted")
             null
         }
     }
 
-    override fun markRejected(userId: UUID, provider: String) {
+    override fun isCurrent(userId: UUID, provider: String, version: String): Boolean = database.connection.use { db ->
+        db.prepareStatement("SELECT 1 FROM api_credential WHERE user_id = ? AND provider = ? AND nonce = ? AND status = 'active'").use {
+            it.setObject(1, userId)
+            it.setString(2, provider)
+            it.setBytes(3, HexFormat.of().parseHex(version))
+            it.executeQuery().use { rows -> rows.next() }
+        }
+    }
+
+    override fun markRejected(userId: UUID, provider: String, version: String) {
         database.connection.use { db ->
-            db.prepareStatement("UPDATE api_credential SET status = 'rejected', updated_at = now() WHERE user_id = ? AND provider = ?").use {
+            // Matching the nonce leaves a key stored during the failed call untouched.
+            db.prepareStatement("UPDATE api_credential SET status = 'rejected', updated_at = now() WHERE user_id = ? AND provider = ? AND nonce = ?").use {
                 it.setObject(1, userId)
                 it.setString(2, provider)
+                it.setBytes(3, HexFormat.of().parseHex(version))
                 it.executeUpdate()
             }
         }

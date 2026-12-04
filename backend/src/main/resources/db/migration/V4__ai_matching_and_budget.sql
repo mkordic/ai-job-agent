@@ -57,6 +57,8 @@ CREATE TABLE ai_spend (
 );
 CREATE INDEX ai_spend_user_period ON ai_spend (user_id, period_start);
 CREATE INDEX ai_spend_open ON ai_spend (created_at) WHERE status = 'reserved';
+-- Keeps ON DELETE SET NULL cheap when the worker purges expired postings.
+CREATE INDEX ai_spend_job ON ai_spend (job_id) WHERE job_id IS NOT NULL;
 
 -- Per-user AI assessment of one posting. evaluation_hash covers the job content and the matching context,
 -- so an assessment is current only while both are unchanged.

@@ -486,7 +486,7 @@ components:
         apiKey: {type: string, minLength: 20, maxLength: 512, writeOnly: true, description: Printable ASCII without spaces. Anthropic keys start with sk-ant-.}
     MatchingRun:
       type: object
-      required: [status, trigger, requestedAt, finishedAt, summary]
+      required: [status, trigger, requestedAt, finishedAt, summary, failure]
       properties:
         status: {type: string, enum: [queued, running, succeeded, failed]}
         trigger: {type: string, enum: [after_discovery, on_demand]}
@@ -496,6 +496,11 @@ components:
           nullable: true
           description: Present after success.
           allOf: [{$ref: '#/components/schemas/MatchingSummary'}]
+        failure:
+          type: string
+          nullable: true
+          description: 'Present when the run failed. The readiness codes mean the setup became incomplete after the run was queued. key_rejected means the provider rejected the stored key. provider_rejected means the provider refused the request, for example because its own spend limit was reached. provider_unavailable means the provider stayed unreachable after the last retry. internal_error covers everything else.'
+          enum: [matching_profile_empty, ai_not_configured, key_missing, key_rejected, key_unreadable, provider_rejected, provider_unavailable, internal_error, null]
     MatchingSummary:
       type: object
       required: [assessed, notAssessable, remaining, budgetExhausted, costUsd]

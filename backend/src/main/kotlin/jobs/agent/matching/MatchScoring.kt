@@ -31,14 +31,15 @@ object MatchScoring {
             possible += SALARY_WEIGHT
             when (val comparison = compare(salary, expectation)) {
                 null -> Unit
-                else -> if (comparison.offered >= comparison.expected) {
-                    earned += SALARY_WEIGHT
-                } else {
-                    reasons += FilterReason(
+                else -> when {
+                    comparison.offered >= comparison.expected -> earned += SALARY_WEIGHT
+                    comparison.upperBound -> reasons += FilterReason(
                         FilterReason.SALARY_BELOW_EXPECTATION, false,
                         "At most ${comparison.offered.toPlainString()} ${expectation.currency} per year, below the expected " +
                             "${comparison.expected.toPlainString()} ${expectation.currency} per year.",
                     )
+                    // Only a minimum below the expectation is stated. The upper end stays unknown.
+                    else -> Unit
                 }
             }
         }
@@ -46,14 +47,15 @@ object MatchScoring {
         return MatchOutcome(score, reasons.any { it.blocking }, reasons)
     }
 
-    data class Comparison(val offered: BigDecimal, val expected: BigDecimal)
+    /** [upperBound] is true when [offered] is the most the posting pays, false when it is only the stated minimum. */
+    data class Comparison(val offered: BigDecimal, val expected: BigDecimal, val upperBound: Boolean)
 
     /** Annual amounts in the expectation's currency, or null when unknown. Currencies are never converted. */
     fun compare(salary: Salary?, expectation: SalaryExpectation): Comparison? {
         if (salary == null || salary.currency != expectation.currency) return null
         val offered = (salary.max ?: salary.min ?: return null).multiply(annualFactor(salary.period))
         val expected = expectation.amount.multiply(annualFactor(expectation.periodValue))
-        return Comparison(offered.setScale(0, RoundingMode.HALF_UP), expected.setScale(0, RoundingMode.HALF_UP))
+        return Comparison(offered.setScale(0, RoundingMode.HALF_UP), expected.setScale(0, RoundingMode.HALF_UP), salary.max != null)
     }
 
     /** Full-time assumptions: 2080 hours, 52 weeks, 26 fortnights or 12 months per year. */

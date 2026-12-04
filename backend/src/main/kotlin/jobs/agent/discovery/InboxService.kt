@@ -102,6 +102,13 @@ class InboxService(
 
     private fun rankOf(item: InboxItem) = item.match?.rank ?: StoredMatch.UNRANKED
 
+    /** Compensation read from the posting text replaces the listing's "not disclosed" note. */
+    private fun reasonsOf(item: InboxItem): List<FilterReason> {
+        val match = item.match ?: return item.reasons
+        val listing = if (match.salary == null) item.reasons else item.reasons.filterNot { it.code == FilterReason.SALARY_UNDISCLOSED }
+        return listing + match.reasons
+    }
+
     private fun card(item: InboxItem) = JobCard(
         id = item.jobId.toString(),
         title = item.title,
@@ -115,7 +122,7 @@ class InboxService(
         locationRestrictions = item.locationRestrictions,
         publishedAt = item.publishedAt.toString(),
         expiresAt = item.expiresAt?.toString(),
-        reasons = item.reasons + item.match?.reasons.orEmpty(),
+        reasons = reasonsOf(item),
         match = item.match?.let {
             MatchDto(it.status, it.score, it.criteria, it.salary, it.inputTruncated, it.model, it.assessedAt.toString())
         },

@@ -14,7 +14,11 @@ import com.anthropic.models.messages.MessageCreateParams
 import com.anthropic.models.messages.OutputConfig
 import com.anthropic.models.messages.StopReason
 import com.anthropic.models.messages.TextBlockParam
+import java.net.ConnectException
+import java.net.NoRouteToHostException
+import java.net.UnknownHostException
 import java.time.Duration
+import javax.net.ssl.SSLHandshakeException
 import jobs.agent.ai.AiCatalog
 import jobs.agent.ai.AiFailure
 import jobs.agent.ai.AiProvider
@@ -60,7 +64,8 @@ class AnthropicProvider(
             } catch (e: AnthropicServiceException) {
                 throw classify(e)
             } catch (e: AnthropicIoException) {
-                throw AiFailure.OutcomeUnknown("Connection failed: ${e.javaClass.simpleName}")
+                // Only a failure before the request left this machine is certainly unbilled.
+                throw if (notSent(e)) AiFailure.Unavailable("Connection not established") else AiFailure.OutcomeUnknown("Connection failed")
             } catch (e: AnthropicInvalidDataException) {
                 throw AiFailure.OutcomeUnknown("Unreadable response")
             }
@@ -123,6 +128,11 @@ class AnthropicProvider(
             504 -> AiFailure.OutcomeUnknown("Gateway timeout")
             408, 409 -> AiFailure.Unavailable("HTTP $status")
             else -> if (status >= 500) AiFailure.Unavailable("HTTP $status") else AiFailure.RequestRejected("HTTP $status ${e.errorType().map { it.toString() }.orElse("")}".trim())
+        }
+
+        /** True when the request failed while connecting, before any of it reached the provider. */
+        internal fun notSent(e: Throwable): Boolean = generateSequence(e) { it.cause }.take(16).any {
+            it is ConnectException || it is UnknownHostException || it is NoRouteToHostException || it is SSLHandshakeException
         }
 
         private fun retryAfter(e: AnthropicServiceException): Duration? =

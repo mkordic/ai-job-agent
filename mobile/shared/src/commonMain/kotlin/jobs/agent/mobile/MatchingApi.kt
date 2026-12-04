@@ -81,6 +81,8 @@ internal data class MatchingRun(
     val requestedAt: String,
     val finishedAt: String? = null,
     val summary: MatchingSummary? = null,
+    /** The contract's failure code when [status] is failed, for example key_rejected. */
+    val failure: String? = null,
 )
 
 @Serializable

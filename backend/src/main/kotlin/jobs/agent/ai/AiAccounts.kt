@@ -23,13 +23,21 @@ data class KeyState(val status: KeyStatus, val hint: String?)
 /** The secret service is not configured, so keys can be neither stored nor read. */
 class SecretsUnavailable : Exception("Secret encryption is not configured")
 
+/** A decrypted key. [version] identifies this stored copy, so later checks refer to exactly this key. */
+class RevealedKey(val value: String, val version: String) {
+    override fun toString() = "RevealedKey(version=$version)"
+}
+
 /** Encrypted BYOK keys. Plaintext leaves the vault only for an AI call of the same user. */
 interface ApiKeyVault {
     fun store(userId: UUID, provider: String, apiKey: String)
     fun state(userId: UUID, provider: String): KeyState
     /** The key for an AI call, or null when it is missing, rejected or unreadable. */
-    fun reveal(userId: UUID, provider: String): String?
-    fun markRejected(userId: UUID, provider: String)
+    fun reveal(userId: UUID, provider: String): RevealedKey?
+    /** True while [version] is still the user's stored, active key. */
+    fun isCurrent(userId: UUID, provider: String, version: String): Boolean
+    /** Marks [version] rejected. A key stored after it was revealed stays active. */
+    fun markRejected(userId: UUID, provider: String, version: String)
     fun delete(userId: UUID, provider: String)
 }
 

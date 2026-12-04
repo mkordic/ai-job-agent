@@ -26,6 +26,8 @@ data class MatchingRun(
     val requestedAt: String,
     val finishedAt: String?,
     val summary: MatchingSummary?,
+    /** Why a failed run stopped, as one of [MatchingRuns.FAILURES]. Null unless the run failed. */
+    val failure: String?,
 )
 
 @Serializable
@@ -64,6 +66,9 @@ class MatchingRuns(private val queue: TaskQueue, private val readiness: (UUID) -
         requestedAt = createdAt.toString(),
         finishedAt = finishedAt?.toString(),
         summary = if (status == TaskStatus.Succeeded) result?.let { Json.decodeFromJsonElement(MatchingSummary.serializer(), it) } else null,
+        // Only the code before the first colon reaches users. Provider details stay in the task record.
+        failure = if (status != TaskStatus.Failed) null
+            else lastError?.substringBefore(':')?.trim()?.takeIf { it in FAILURES } ?: FAILURE_INTERNAL,
     )
 
     companion object {
@@ -74,6 +79,16 @@ class MatchingRuns(private val queue: TaskQueue, private val readiness: (UUID) -
         const val ON_DEMAND_PRIORITY = 10
         const val AFTER_DISCOVERY_PRIORITY = 0
         const val MAX_ATTEMPTS = 4
+        const val FAILURE_KEY_REJECTED = "key_rejected"
+        const val FAILURE_PROVIDER_REJECTED = "provider_rejected"
+        const val FAILURE_PROVIDER_UNAVAILABLE = "provider_unavailable"
+        const val FAILURE_INTERNAL = "internal_error"
+
+        /** Failure codes of the HTTP contract. Readiness codes appear when setup became incomplete after queuing. */
+        val FAILURES = setOf(
+            MatchingService.NOT_READY_PROFILE, MatchingService.NOT_READY_AI, "key_missing", FAILURE_KEY_REJECTED, "key_unreadable",
+            FAILURE_PROVIDER_REJECTED, FAILURE_PROVIDER_UNAVAILABLE, FAILURE_INTERNAL,
+        )
     }
 }
 
@@ -83,17 +98,17 @@ class MatchingTaskHandler(private val service: MatchingService, private val cloc
         return try {
             TaskOutcome.Succeeded(Json.encodeToJsonElement(MatchingSummary.serializer(), service.run(userId)).jsonObject)
         } catch (e: MatchingNotReady) {
-            TaskOutcome.Failed("Not ready: ${e.code}")
+            TaskOutcome.Failed(e.code)
         } catch (e: AiFailure.RateLimited) {
             TaskOutcome.Defer("Provider rate limit", clock.instant().plus(e.retryAfter ?: Duration.ofMinutes(1)))
         } catch (e: AiFailure.Unavailable) {
-            TaskOutcome.Retry("Provider unavailable: ${e.message}")
+            TaskOutcome.Retry("${MatchingRuns.FAILURE_PROVIDER_UNAVAILABLE}: ${e.message}")
         } catch (e: AiFailure.OutcomeUnknown) {
-            TaskOutcome.Retry("Provider outcome unknown: ${e.message}")
+            TaskOutcome.Retry("${MatchingRuns.FAILURE_PROVIDER_UNAVAILABLE}: outcome unknown, ${e.message}")
         } catch (e: AiFailure.CredentialRejected) {
-            TaskOutcome.Failed("Provider rejected the key")
+            TaskOutcome.Failed(MatchingRuns.FAILURE_KEY_REJECTED)
         } catch (e: AiFailure.RequestRejected) {
-            TaskOutcome.Failed("Provider rejected the request: ${e.message}")
+            TaskOutcome.Failed("${MatchingRuns.FAILURE_PROVIDER_REJECTED}: ${e.message}")
         }
     }
 }
