@@ -1,0 +1,52 @@
+package jobs.agent.infrastructure
+
+import java.sql.SQLException
+import javax.sql.DataSource
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.flywaydb.core.Flyway
+import org.postgresql.ds.PGSimpleDataSource
+import redis.clients.jedis.Jedis
+import redis.clients.jedis.exceptions.JedisException
+
+class ServiceDependencies(
+    private val database: DataSource,
+    private val redisHost: String,
+    private val redisPort: Int,
+) {
+    fun migrate() {
+        Flyway.configure().dataSource(database).load().migrate()
+    }
+
+    suspend fun isReady(): Boolean = withContext(Dispatchers.IO) {
+        try {
+            database.connection.use { it.isValid(2) } &&
+                Jedis(redisHost, redisPort, 2000).use { it.ping() == "PONG" }
+        } catch (_: SQLException) {
+            false
+        } catch (_: JedisException) {
+            false
+        }
+    }
+
+    companion object {
+        fun fromEnvironment(): ServiceDependencies {
+            val db = PGSimpleDataSource().apply {
+                serverNames = arrayOf(System.getenv("DB_HOST") ?: "127.0.0.1")
+                portNumbers = intArrayOf(System.getenv("DB_PORT")?.toInt() ?: 5432)
+                databaseName = "job_agent"
+                user = "job_agent"
+                password = requireNotNull(System.getenv("DB_PASSWORD")?.takeIf { it.isNotBlank() }) {
+                    "DB_PASSWORD is required"
+                }
+                connectTimeout = 2
+                socketTimeout = 3
+            }
+            return ServiceDependencies(
+                db,
+                System.getenv("REDIS_HOST") ?: "127.0.0.1",
+                System.getenv("REDIS_PORT")?.toInt() ?: 6379,
+            )
+        }
+    }
+}

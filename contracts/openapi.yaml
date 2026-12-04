@@ -1,0 +1,49 @@
+openapi: 3.0.3
+info:
+  title: AI Job Agent
+  version: 0.1.0
+  description: Local foundation probes. Both endpoints are anonymous and contain no user data.
+paths:
+  /health/live:
+    get:
+      operationId: getLiveness
+      responses:
+        '200':
+          description: The HTTP process is serving requests.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Live'
+  /health/ready:
+    get:
+      operationId: getReadiness
+      responses:
+        '200':
+          description: Database migrations completed and PostgreSQL and Redis respond.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Ready'
+        '503':
+          description: At least one required dependency is unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Unavailable'
+components:
+  schemas:
+    Live:
+      type: object
+      required: [status]
+      properties:
+        status: {type: string, enum: [live]}
+    Ready:
+      type: object
+      required: [status]
+      properties:
+        status: {type: string, enum: [ready]}
+    Unavailable:
+      type: object
+      required: [status]
+      properties:
+        status: {type: string, enum: [unavailable]}

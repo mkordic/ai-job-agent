@@ -1,0 +1,29 @@
+name: Verify foundation
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  backend:
+    if: github.event.repository.private
+    runs-on: [self-hosted, linux, x64, job-agent-backend]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with: {persist-credentials: false}
+      - run: ./gradlew build installDist
+        working-directory: backend
+  android:
+    if: github.event.repository.private
+    runs-on: [self-hosted, job-agent-android]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with: {persist-credentials: false}
+      - run: ./gradlew :shared:testAndroidHostTest :androidApp:assembleDebug
+        working-directory: mobile
+  ios:
+    if: github.event.repository.private
+    runs-on: [self-hosted, macOS, ARM64, job-agent-ios]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with: {persist-credentials: false}
+      - run: xcodebuild -project iosApp/JobAgent.xcodeproj -scheme JobAgent -configuration Debug -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
+        working-directory: mobile

@@ -1,0 +1,6 @@
+.gradle
+.kotlin
+build
+.env*
+local.properties
+*.log

@@ -1,0 +1,44 @@
+name: ai-job-agent
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: job_agent
+      POSTGRES_PASSWORD: ${POSTGRES_ADMIN_PASSWORD:?Run scripts/init-local-env}
+      JOB_AGENT_DB_PASSWORD: ${DB_PASSWORD:?Run scripts/init-local-env}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./infra/postgres/10-application-role.sql:/docker-entrypoint-initdb.d/10-application-role.sql:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "job_agent"]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+    networks: [storage]
+  redis:
+    image: redis:7.4-alpine
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "96mb", "--maxmemory-policy", "allkeys-lru"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+    networks: [storage]
+  backend:
+    build: ./backend
+    environment:
+      HTTP_HOST: 0.0.0.0
+      DB_HOST: postgres
+      DB_PASSWORD: ${DB_PASSWORD:?Run scripts/init-local-env}
+      REDIS_HOST: redis
+      JAVA_TOOL_OPTIONS: -Xmx384m
+    ports: ["127.0.0.1:8080:8080"]
+    depends_on:
+      postgres: {condition: service_healthy}
+      redis: {condition: service_healthy}
+    networks: [default, storage]
+volumes:
+  postgres_data:
+networks:
+  storage:
+    internal: true
