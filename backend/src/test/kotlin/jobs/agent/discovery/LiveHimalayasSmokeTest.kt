@@ -37,8 +37,8 @@ class LiveHimalayasSmokeTest {
                     RedisRateLimiter(JedisPooled("127.0.0.1", redisPort)), maxPages = 1)
                 val summary = runBlocking { service.run(user) }
                 println("LIVE summary: $summary")
-                val inboxPage = inbox.page(user, InboxView.Inbox, null, 50)
-                val filteredPage = inbox.page(user, InboxView.Filtered, null, 50)
+                val inboxPage = inbox.page(user, InboxView.Inbox, InboxSort.Recent, null, 50)
+                val filteredPage = inbox.page(user, InboxView.Filtered, InboxSort.Recent, null, 50)
                 val salaries = (inboxPage.items + filteredPage.items).count { it.salary != null }
                 println("LIVE inbox=${inboxPage.items.size} filtered=${filteredPage.items.size} withSalary=$salaries")
                 (inboxPage.items + filteredPage.items).take(5).forEach { card ->

@@ -7,6 +7,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.ktor.http.HttpStatusCode
@@ -19,6 +20,7 @@ internal fun JobList(
     api: JobsApi,
     token: String,
     view: JobView,
+    sort: JobSort,
     onExpired: () -> Unit,
     modifier: Modifier = Modifier,
     header: @Composable (refresh: () -> Unit) -> Unit = {},
@@ -37,11 +39,11 @@ internal fun JobList(
         else message = "Could not load jobs. Try again."
     }
 
-    LaunchedEffect(api, token, view, refreshKey) {
+    LaunchedEffect(api, token, view, sort, refreshKey) {
         loading = true
         message = null
         try {
-            val page = api.jobs(token, view)
+            val page = api.jobs(token, view, sort)
             jobs.clear()
             jobs.addAll(page.items.distinctBy { it.id })
             cursor = page.nextCursor
@@ -75,7 +77,7 @@ internal fun JobList(
                 message = null
                 scope.launch {
                     try {
-                        val page = api.jobs(token, view, next)
+                        val page = api.jobs(token, view, sort, next)
                         val known = jobs.mapTo(HashSet()) { it.id }
                         jobs.addAll(page.items.filter { known.add(it.id) })
                         cursor = page.nextCursor
@@ -105,12 +107,20 @@ private fun JobCardView(job: JobCard) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(job.title, style = MaterialTheme.typography.titleMedium)
             Text(job.companyName, style = MaterialTheme.typography.bodyMedium)
-            Text(salaryLine(job.salary), style = MaterialTheme.typography.bodyMedium)
+            // Listing compensation wins. AI-extracted compensation is shown only when the listing has none, with its quote.
+            val extracted = job.match?.salary?.takeIf { job.salary == null }
+            if (extracted == null) {
+                Text(salaryLine(job.salary), style = MaterialTheme.typography.bodyMedium)
+            } else {
+                Text(extractedSalaryLine(extracted), style = MaterialTheme.typography.bodyMedium)
+                extracted.evidence?.let { Text("\u201C$it\u201D", style = MaterialTheme.typography.bodySmall, fontStyle = FontStyle.Italic) }
+            }
             employmentLine(job.employmentType, job.seniority)?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
             Text(locationLine(job.locationRestrictions), style = MaterialTheme.typography.bodySmall)
             if (job.excerpt.isNotBlank()) {
                 Text(job.excerpt, style = MaterialTheme.typography.bodySmall, maxLines = 4, overflow = TextOverflow.Ellipsis)
             }
+            job.match?.let { MatchDetails(it) }
             job.reasons.forEach { reason ->
                 Text(
                     reasonLine(reason),
@@ -130,6 +140,25 @@ private fun JobCardView(job: JobCard) {
             if (!isOpenableLink(job.source.url)) Text("Source: ${job.source.name}", style = MaterialTheme.typography.labelMedium)
         }
     }
+}
+
+@Composable
+private fun MatchDetails(match: MatchResult) {
+    HorizontalDivider()
+    Text(
+        matchHeadline(match),
+        style = MaterialTheme.typography.titleSmall,
+        color = if (match.status == "assessed") MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    match.criteria.forEach { criterion ->
+        val unmetMustHave = criterion.verdict == "not_met" && criterion.importance == Criterion.MUST_HAVE
+        Text(
+            criterionLine(criterion),
+            style = MaterialTheme.typography.bodySmall,
+            color = if (unmetMustHave) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+    Text(assessmentFootnote(match), style = MaterialTheme.typography.labelSmall)
 }
 
 /** Latest run state and on-demand discovery. Refresh is manual; there is no polling loop. */

@@ -48,11 +48,16 @@ fun Route.discoveryRoutes(
             "filtered" -> InboxView.Filtered
             else -> return@get call.respond(HttpStatusCode.BadRequest)
         }
+        val sort = when (parameters["sort"] ?: "rank") {
+            "rank" -> InboxSort.Rank
+            "recent" -> InboxSort.Recent
+            else -> return@get call.respond(HttpStatusCode.BadRequest)
+        }
         val limit = (parameters["limit"] ?: "20").toIntOrNull()?.takeIf { it in 1..50 }
             ?: return@get call.respond(HttpStatusCode.BadRequest)
         val cursor = parameters["cursor"]?.also { if (it.isEmpty() || it.length > 200) return@get call.respond(HttpStatusCode.BadRequest) }
         val page = try {
-            withContext(Dispatchers.IO) { inbox.page(user, view, cursor, limit) }
+            withContext(Dispatchers.IO) { inbox.page(user, view, sort, cursor, limit) }
         } catch (_: InvalidCursor) {
             return@get call.respond(HttpStatusCode.BadRequest)
         }

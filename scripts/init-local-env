@@ -1,16 +1,40 @@
 #!/usr/bin/env python3
-"""Create the two independent local database credentials exactly once."""
+"""Create local secrets in .env. Existing values are never changed; missing ones are appended.
+
+Only variable names are printed. Values stay in the owner-only .env file, which Git ignores.
+"""
+import base64
 import os
 from pathlib import Path
 import secrets
 
 path = Path(__file__).resolve().parents[1] / ".env"
-try:
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-except FileExistsError:
+generators = {
+    "POSTGRES_ADMIN_PASSWORD": lambda: secrets.token_hex(32),
+    "DB_PASSWORD": lambda: secrets.token_hex(32),
+    # AES-256 key that encrypts stored BYOK API keys. Replacing or losing it makes stored keys unreadable,
+    # and users must store their keys again. It is never rotated automatically.
+    "SECRETS_MASTER_KEY": lambda: base64.b64encode(secrets.token_bytes(32)).decode(),
+}
+
+created = not path.exists()
+fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_APPEND, 0o600)
+with os.fdopen(fd, "r+") as env:
+    content = env.read()
+    present = {
+        line.split("=", 1)[0].strip()
+        for line in content.splitlines()
+        if "=" in line and not line.lstrip().startswith("#")
+    }
+    missing = [name for name in generators if name not in present]
+    if missing and content and not content.endswith("\n"):
+        env.write("\n")
+    for name in missing:
+        env.write(f"{name}={generators[name]()}\n")
+
+if created:
+    print("Created .env with owner-only access")
+elif missing:
+    print("Added to existing .env: " + ", ".join(missing))
+else:
     print("Keeping existing .env")
-    raise SystemExit(0)
-with os.fdopen(fd, "w") as env:
-    for name in ("POSTGRES_ADMIN_PASSWORD", "DB_PASSWORD"):
-        env.write(f"{name}={secrets.token_hex(32)}\n")
-print("Created .env with owner-only access")

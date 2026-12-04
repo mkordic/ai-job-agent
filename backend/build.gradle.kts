@@ -19,6 +19,8 @@ dependencies {
     implementation("org.flywaydb:flyway-core:11.15.0")
     runtimeOnly("org.flywaydb:flyway-database-postgresql:11.15.0")
     implementation("redis.clients:jedis:5.2.0")
+    // Official Claude SDK, used only inside the Anthropic adapter (ADR-006).
+    implementation("com.anthropic:anthropic-java:3.17.0")
     runtimeOnly("ch.qos.logback:logback-classic:1.5.32")
     testImplementation(kotlin("test-junit"))
     testImplementation("io.ktor:ktor-server-test-host:$ktor")
@@ -39,6 +41,7 @@ if (providers.gradleProperty("withMobileContract").orNull == "true") {
     tasks.compileTestKotlin {
         source("../mobile/shared/src/commonMain/kotlin/jobs/agent/mobile/AccountApi.kt")
         source("../mobile/shared/src/commonMain/kotlin/jobs/agent/mobile/JobsApi.kt")
+        source("../mobile/shared/src/commonMain/kotlin/jobs/agent/mobile/MatchingApi.kt")
         source("../integration/MobileOverHttpTest.kt")
     }
 }

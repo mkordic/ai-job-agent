@@ -57,4 +57,114 @@ class JobFormattingTest {
         assertEquals("Last run: Queued (scheduled) · requested 2026-12-04 10:00 UTC",
             runStatusLine(DiscoveryRun("queued", "scheduled", "2026-12-04T10:00:00Z")))
     }
+
+    @Test
+    fun matchingRunAndSummary() {
+        val run = MatchingRun("succeeded", "after_discovery", "2026-12-04T10:00:00Z", "2026-12-04T10:01:00Z",
+            MatchingSummary(3, 1, 16, true, 0.032))
+        assertEquals(
+            "Last AI ranking: Finished (after discovery) · requested 2026-12-04 10:00 UTC · finished 2026-12-04 10:01 UTC",
+            runStatusLine(run),
+        )
+        assertEquals("Assessed 3 · could not assess 1 · waiting 16 · cost $0.03 · monthly AI limit reached", matchingSummaryLine(run.summary!!))
+        assertEquals("Assessed 0 · could not assess 0 · waiting 0 · cost $0.00", matchingSummaryLine(MatchingSummary(0, 0, 0, false, 0.0)))
+    }
+
+    @Test
+    fun dollarsShowCentsAndNeverHideTinyCosts() {
+        assertEquals("$0.00", formatUsd(0.0))
+        assertEquals("$0.03", formatUsd(0.032))
+        assertEquals("<$0.01", formatUsd(0.001))
+        assertEquals("$0.01", formatUsd(0.005))
+        assertEquals("$5.00", formatUsd(5.0))
+        assertEquals("$1,234.50", formatUsd(1234.5))
+    }
+
+    @Test
+    fun matchDetailsShowVerdictsWithTheirQuotes() {
+        val match = MatchResult("assessed", 83, emptyList(), null, inputTruncated = true, model = "claude-opus-5-5",
+            assessedAt = "2026-12-04T10:02:00.123Z")
+        assertEquals("AI match 83/100", matchHeadline(match))
+        assertEquals("AI could not assess this job", matchHeadline(match.copy(status = "not_assessable", score = null)))
+        assertEquals("Assessed by claude-opus-5-5 · 2026-12-04 10:02 UTC · long description was shortened", assessmentFootnote(match))
+        assertEquals("Assessed by claude-opus-5-5 · 2026-12-04 10:02 UTC", assessmentFootnote(match.copy(inputTruncated = false)))
+        assertEquals(
+            "Met: Kotlin (must-have) — \u201CWe use Kotlin daily\u201D",
+            criterionLine(CriterionResult("Kotlin", "must_have", "met", "We use Kotlin daily")),
+        )
+        assertEquals(
+            "Not met: Fully remote (nice to have) — \u201COffice in Berlin\u201D",
+            criterionLine(CriterionResult("Fully remote", "nice_to_have", "not_met", "Office in Berlin")),
+        )
+        assertEquals(
+            "Unknown: Fully remote (nice to have) — not confirmed by the posting",
+            criterionLine(CriterionResult("Fully remote", "nice_to_have", "unknown", null)),
+        )
+        assertEquals(
+            "USD 120,000–140,000 per year (read from the posting text)",
+            extractedSalaryLine(Salary(120000.0, 140000.0, "USD", "annual", "ai_extracted", "USD 120,000 - 140,000 per year")),
+        )
+    }
+
+    @Test
+    fun aiSettingsLines() {
+        assertEquals("No API key stored.", keyStatusLine(AiKeyState("missing")))
+        assertEquals("Key ending in \u2026abcd is stored encrypted on the server.", keyStatusLine(AiKeyState("active", "abcd")))
+        assertEquals("Anthropic rejected the key ending in \u2026abcd. Store a new key.", keyStatusLine(AiKeyState("rejected", "abcd")))
+        assertEquals("The stored key can no longer be read on the server. Store it again.", keyStatusLine(AiKeyState("unreadable", "abcd")))
+
+        val model = AiModel("claude-haiku-5-5", 0.1, 0.5, "2026-11-03")
+        assertEquals("claude-haiku-5-5 · $0.10 input / $0.50 output per million tokens", modelLine(model))
+        val settings = AiSettings("anthropic", "claude-haiku-5-5", 5.0, AiKeyState("active", "abcd"),
+            AiUsage("2026-12-01", 0.032, 0.15, 4.818, 1), listOf(model))
+        assertEquals(
+            "Since 2026-12-01: $0.03 spent in 1 call, $0.15 reserved for calls in progress. $4.82 of $5.00 left.",
+            usageLine(settings),
+        )
+        assertEquals(
+            "Since 2026-12-01: $0.00 spent in 0 calls. AI is off until you set a monthly limit.",
+            usageLine(settings.copy(monthlyLimitUsd = null, usage = AiUsage("2026-12-01", 0.0, 0.0, null, 0))),
+        )
+        assertEquals("Store your Anthropic API key in the Matching tab first.", notReadyMessage("key_missing"))
+        assertEquals("AI ranking cannot start yet (future_code).", notReadyMessage("future_code"))
+    }
+
+    @Test
+    fun monthlyLimitInput() {
+        assertEquals(LimitInput.Off, parseMonthlyLimit("  "))
+        assertEquals(LimitInput.Usd(5.0), parseMonthlyLimit("5"))
+        assertEquals(LimitInput.Usd(12.5), parseMonthlyLimit("12.5"))
+        assertEquals(LimitInput.Usd(0.99), parseMonthlyLimit("0,99"))
+        assertEquals(LimitInput.Usd(20.0), parseMonthlyLimit("$20"))
+        assertEquals(LimitInput.Usd(1000.0), parseMonthlyLimit("1000"))
+        listOf("0", "0.001", "1000.01", "1001", "1.234", "abc", "-5", "1e3").forEach {
+            assertNull(parseMonthlyLimit(it), "Rejects \"$it\"")
+        }
+        assertEquals("", limitText(null))
+        assertEquals("5", limitText(5.0))
+        assertEquals("12.50", limitText(12.5))
+        assertEquals("1000", limitText(1000.0))
+        assertEquals(LimitInput.Usd(1000.0), parseMonthlyLimit(limitText(1000.0)), "Shown limits parse back")
+    }
+
+    @Test
+    fun salaryExpectationInput() {
+        assertEquals(80000.0, parseAmount("80000"))
+        assertEquals(80000.0, parseAmount("80,000"))
+        assertEquals(80000.0, parseAmount("80.000"))
+        assertEquals(80000.0, parseAmount("80 000"))
+        assertEquals(45.5, parseAmount("45.50"))
+        assertEquals(45.5, parseAmount("45,5"))
+        assertEquals(1234567.89, parseAmount("1,234,567.89"))
+        assertEquals(1234567.89, parseAmount("1.234.567,89"))
+        assertEquals(80000.0, parseAmount(formatAmount(80000.0)), "Shown amounts parse back")
+        listOf("0.5", "abc", "100000001", "", "12.345.6", "-100").forEach { assertNull(parseAmount(it), "Rejects \"$it\"") }
+        assertEquals(
+            listOf(Criterion("Kotlin", "must_have"), Criterion("Remote", "nice_to_have")),
+            cleanCriteria(listOf(
+                Criterion("  Kotlin ", "must_have"), Criterion("", "must_have"), Criterion("KOTLIN", "nice_to_have"),
+                Criterion("Remote", "nice_to_have"),
+            )),
+        )
+    }
 }

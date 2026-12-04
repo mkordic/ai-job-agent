@@ -37,7 +37,31 @@ data class Evaluation(val candidate: InboxCandidate, val reasons: List<FilterRea
     val blocked: Boolean get() = reasons.any { it.blocking }
 }
 
-data class PageKey(val publishedAt: Instant, val jobId: UUID)
+enum class InboxSort { Rank, Recent }
+
+/** Keyset position. [rank] is set for [InboxSort.Rank] pages. */
+data class PageKey(val publishedAt: Instant, val jobId: UUID, val rank: Int? = null)
+
+/** A current AI assessment, already validated and scored. */
+data class StoredMatch(
+    val status: String,
+    val score: Int?,
+    val blocked: Boolean,
+    val criteria: List<CriterionResult>,
+    val salary: SalaryDto?,
+    val reasons: List<FilterReason>,
+    val inputTruncated: Boolean,
+    val model: String,
+    val assessedAt: Instant,
+) {
+    /** Assessed jobs rank by score. Others rank below every score. */
+    val rank: Int get() = if (status == ASSESSED) score ?: UNRANKED else UNRANKED
+
+    companion object {
+        const val ASSESSED = "assessed"
+        const val UNRANKED = -1
+    }
+}
 
 data class InboxItem(
     val jobId: UUID,
@@ -54,6 +78,7 @@ data class InboxItem(
     val publishedAt: Instant,
     val expiresAt: Instant?,
     val reasons: List<FilterReason>,
+    val match: StoredMatch?,
 )
 
 /** Per-user classification of discovered postings. Every operation is scoped to one user. */
@@ -63,8 +88,12 @@ interface JobInbox {
     fun stale(userId: UUID, contextKey: ByteArray, limit: Int): List<InboxCandidate>
     /** Upserts evaluations and returns how many entries are new for this user. */
     fun record(userId: UUID, contextKey: ByteArray, evaluations: List<Evaluation>): Int
-    fun page(userId: UUID, blocked: Boolean, after: PageKey?, limit: Int): List<InboxItem>
-    fun counts(userId: UUID): InboxCounts
+    /**
+     * One page of the inbox or filtered view. A job is blocked when a deterministic filter or its current assessment blocks it.
+     * Assessments count only when they were made for the job's current content and [matchContext]. A null context ignores them.
+     */
+    fun page(userId: UUID, blocked: Boolean, sort: InboxSort, after: PageKey?, limit: Int, matchContext: ByteArray?): List<InboxItem>
+    fun counts(userId: UUID, matchContext: ByteArray?): InboxCounts
 }
 
 data class InboxCounts(val inbox: Int, val filtered: Int)

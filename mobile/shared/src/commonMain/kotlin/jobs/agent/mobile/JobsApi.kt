@@ -33,7 +33,24 @@ internal data class Salary(
     val max: Double? = null,
     val currency: String,
     val period: String,
+    /** listing or ai_extracted. AI-extracted amounts carry the verbatim quote they were read from. */
     val provenance: String,
+    val evidence: String? = null,
+)
+
+@Serializable
+internal data class CriterionResult(val text: String, val importance: String, val verdict: String, val evidence: String? = null)
+
+/** AI assessment of one job. The score is computed by the backend from validated verdicts, never by the model. */
+@Serializable
+internal data class MatchResult(
+    val status: String,
+    val score: Int? = null,
+    val criteria: List<CriterionResult>,
+    val salary: Salary? = null,
+    val inputTruncated: Boolean,
+    val model: String,
+    val assessedAt: String,
 )
 
 @Serializable
@@ -54,12 +71,16 @@ internal data class JobCard(
     val publishedAt: String,
     val expiresAt: String? = null,
     val reasons: List<FilterReason>,
+    val match: MatchResult? = null,
 )
 
 @Serializable
 internal data class JobPage(val items: List<JobCard>, val nextCursor: String? = null)
 
 internal enum class JobView(val wire: String) { Inbox("inbox"), Filtered("filtered") }
+
+/** Rank puts the best AI match first and unassessed jobs last. Recent is newest first. */
+internal enum class JobSort(val wire: String) { Rank("rank"), Recent("recent") }
 
 internal class JobsApi(private val client: HttpClient, baseUrl: String) {
     private val root = baseUrl.trimEnd('/') + "/v1"
@@ -90,10 +111,11 @@ internal class JobsApi(private val client: HttpClient, baseUrl: String) {
         return json.decodeFromString(response.expect(HttpStatusCode.OK).bodyAsText())
     }
 
-    suspend fun jobs(token: String, view: JobView, cursor: String? = null, limit: Int = 20): JobPage {
+    suspend fun jobs(token: String, view: JobView, sort: JobSort = JobSort.Rank, cursor: String? = null, limit: Int = 20): JobPage {
         val response = client.get("$root/me/jobs") {
             bearerAuth(token)
             parameter("view", view.wire)
+            parameter("sort", sort.wire)
             parameter("limit", limit)
             if (cursor != null) parameter("cursor", cursor)
         }

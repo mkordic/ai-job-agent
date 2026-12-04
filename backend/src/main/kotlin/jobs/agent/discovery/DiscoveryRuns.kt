@@ -10,6 +10,7 @@ import jobs.agent.tasks.TaskQueue
 import jobs.agent.tasks.TaskRequest
 import jobs.agent.tasks.TaskStatus
 import jobs.agent.tasks.TaskView
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -17,6 +18,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import org.slf4j.LoggerFactory
 
 @Serializable
 data class DiscoveryRun(
@@ -70,11 +72,26 @@ class DiscoveryRuns(private val queue: TaskQueue, private val preferences: Searc
     }
 }
 
-class DiscoveryTaskHandler(private val service: DiscoveryService, private val clock: Clock = Clock.systemUTC()) : TaskHandler {
+class DiscoveryTaskHandler(
+    private val service: DiscoveryService,
+    private val clock: Clock = Clock.systemUTC(),
+    /** Follow-up work for the user, such as AI matching. Its failure does not fail discovery. */
+    private val afterSuccess: suspend (UUID) -> Unit = {},
+) : TaskHandler {
+    private val log = LoggerFactory.getLogger(DiscoveryTaskHandler::class.java)
+
     override suspend fun run(task: ClaimedTask): TaskOutcome {
         val userId = task.userId ?: return TaskOutcome.Failed("Discovery task has no owner")
         return try {
-            TaskOutcome.Succeeded(Json.encodeToJsonElement(DiscoverySummary.serializer(), service.run(userId)).jsonObject)
+            val summary = service.run(userId)
+            try {
+                afterSuccess(userId)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                log.atWarn().setCause(e).log("Follow-up after discovery failed")
+            }
+            TaskOutcome.Succeeded(Json.encodeToJsonElement(DiscoverySummary.serializer(), summary).jsonObject)
         } catch (e: SourceRateLimited) {
             TaskOutcome.Defer("Source rate limit", clock.instant().plus(e.retryAfter ?: Duration.ofMinutes(1)))
         } catch (e: SourceUnavailable) {

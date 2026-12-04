@@ -5,6 +5,8 @@ import io.ktor.server.engine.embeddedServer
 import java.net.InetAddress
 import java.time.Duration
 import java.util.UUID
+import jobs.agent.ai.AiAccounts
+import jobs.agent.ai.anthropic.AnthropicProvider
 import jobs.agent.connectors.himalayas.HimalayasSource
 import jobs.agent.discovery.ConnectorRegistry
 import jobs.agent.discovery.DiscoveryMaintenance
@@ -18,6 +20,10 @@ import jobs.agent.http.apiV1
 import jobs.agent.identity.GoogleIdentityVerifier
 import jobs.agent.identity.identityRoutes
 import jobs.agent.infrastructure.ServiceDependencies
+import jobs.agent.matching.MatchingRuns
+import jobs.agent.matching.MatchingService
+import jobs.agent.matching.MatchingTaskHandler
+import jobs.agent.matching.matchingRoutes
 import jobs.agent.tasks.Worker
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -44,15 +50,34 @@ fun main() {
     services.migrate()
     val store = services.discovery
     val registry = ConnectorRegistry(listOf(HimalayasSource()))
-    val inbox = InboxService(store, store, store, registry)
+    val matchingStore = services.matching
+    val inbox = InboxService(store, store, store, registry) { user ->
+        matchingStore.matchingProfile(user).takeUnless { it.isEmpty }?.contextKey()
+    }
     val runs = DiscoveryRuns(services.tasks, store)
+    val matching = MatchingService(
+        profiles = matchingStore,
+        settings = matchingStore,
+        keys = services.apiKeys,
+        ledger = matchingStore,
+        matches = matchingStore,
+        providers = listOf(AnthropicProvider()),
+        refreshInbox = { user -> inbox.refresh(user, inbox.context(user)) },
+    )
+    val matchingRuns = MatchingRuns(services.tasks, matching::readiness)
+    if (services.secrets == null) log.atWarn().log("SECRETS_MASTER_KEY is unset. AI keys can be neither stored nor used.")
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     val workers = if ("worker" in roles) {
         val service = DiscoveryService(registry, store, store, store, store, inbox, services.rateLimiter)
         val host = runCatching { InetAddress.getLocalHost().hostName }.getOrDefault("worker")
         val owner = "$host-${ProcessHandle.current().pid()}-${UUID.randomUUID().toString().take(8)}"
-        val worker = Worker(services.tasks, mapOf(DiscoveryRuns.KIND to DiscoveryTaskHandler(service)), owner)
+        val worker = Worker(services.tasks, mapOf(
+            DiscoveryRuns.KIND to DiscoveryTaskHandler(service, afterSuccess = { user ->
+                withContext(Dispatchers.IO) { matchingRuns.request(user, MatchingRuns.AFTER_DISCOVERY) }
+            }),
+            MatchingRuns.KIND to MatchingTaskHandler(matching),
+        ), owner)
         val maintenance = DiscoveryMaintenance(store, store, interval)
         log.atInfo().addKeyValue("owner", owner).addKeyValue("intervalMinutes", interval.toMinutes()).log("Worker started")
         listOf(
@@ -63,8 +88,11 @@ fun main() {
                         withContext(Dispatchers.IO) {
                             val recovered = services.tasks.recoverExpiredLeases()
                             val queued = maintenance.tick()
-                            if (recovered > 0 || queued > 0) {
-                                log.atInfo().addKeyValue("recoveredLeases", recovered).addKeyValue("scheduledRuns", queued).log("Maintenance")
+                            // Longer than any call can last. An abandoned reservation is charged at its maximum.
+                            val abandoned = matchingStore.expireReservations(Duration.ofMinutes(30))
+                            if (recovered > 0 || queued > 0 || abandoned > 0) {
+                                log.atInfo().addKeyValue("recoveredLeases", recovered).addKeyValue("scheduledRuns", queued)
+                                    .addKeyValue("abandonedReservations", abandoned).log("Maintenance")
                             }
                         }
                     } catch (e: CancellationException) {
@@ -88,6 +116,7 @@ fun main() {
             apiV1 {
                 identityRoutes(GoogleIdentityVerifier.configured(), services.accounts)
                 discoveryRoutes(services.accounts, store, inbox, runs)
+                matchingRoutes(services.accounts, matchingStore, AiAccounts(matchingStore, services.apiKeys, matchingStore), matchingRuns)
             }
         }.start(wait = true)
     } else {

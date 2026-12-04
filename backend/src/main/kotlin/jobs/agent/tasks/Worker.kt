@@ -9,6 +9,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.slf4j.LoggerFactory
+import kotlin.time.Duration.Companion.milliseconds
 
 /** Claims one task at a time, keeps its lease alive while the handler runs and records the outcome. */
 class Worker(
@@ -30,7 +31,7 @@ class Worker(
             coroutineScope {
                 val heartbeat = launch {
                     while (isActive) {
-                        delay(lease.toMillis() / 3)
+                        delay((lease.toMillis() / 3).milliseconds)
                         // A transient storage error must not abort the handler. The lease covers two missed beats.
                         val extended = try {
                             withContext(Dispatchers.IO) { queue.heartbeat(task.id, owner, lease) }
@@ -72,7 +73,7 @@ class Worker(
                 log.atError().setCause(e).log("Task queue unavailable")
                 false
             }
-            if (!ran) delay(idleDelay.toMillis())
+            if (!ran) delay(idleDelay.toMillis().milliseconds)
         }
     }
 }

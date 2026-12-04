@@ -51,22 +51,139 @@ internal fun reasonLine(reason: FilterReason): String =
 internal fun shortTimestamp(iso: String): String =
     iso.take(16).replace('T', ' ') + if (iso.endsWith("Z")) " UTC" else ""
 
-internal fun runStatusLine(run: DiscoveryRun): String {
-    val status = when (run.status) {
+internal fun runStatusLine(run: DiscoveryRun): String =
+    "Last run: " + runState(run.status, run.trigger, run.requestedAt, run.finishedAt)
+
+internal fun runStatusLine(run: MatchingRun): String =
+    "Last AI ranking: " + runState(run.status, run.trigger, run.requestedAt, run.finishedAt)
+
+private fun runState(status: String, trigger: String, requestedAt: String, finishedAt: String?): String {
+    val state = when (status) {
         "queued" -> "Queued"
         "running" -> "Running"
         "succeeded" -> "Finished"
         "failed" -> "Failed"
-        else -> run.status
+        else -> status
     }
-    val trigger = when (run.trigger) {
+    val cause = when (trigger) {
         "on_demand" -> "on demand"
         "scheduled" -> "scheduled"
-        else -> run.trigger
+        "after_discovery" -> "after discovery"
+        else -> trigger
     }
-    val finished = run.finishedAt?.let { " · finished ${shortTimestamp(it)}" }.orEmpty()
-    return "Last run: $status ($trigger) · requested ${shortTimestamp(run.requestedAt)}$finished"
+    val finished = finishedAt?.let { " · finished ${shortTimestamp(it)}" }.orEmpty()
+    return "$state ($cause) · requested ${shortTimestamp(requestedAt)}$finished"
 }
 
 internal fun summaryLine(summary: DiscoverySummary): String =
     "Fetched ${summary.fetched} · new ${summary.newJobs} · inbox ${summary.inbox} · filtered ${summary.filtered}"
+
+internal fun matchingSummaryLine(summary: MatchingSummary): String = buildString {
+    append("Assessed ${summary.assessed} · could not assess ${summary.notAssessable} · waiting ${summary.remaining}")
+    append(" · cost ${formatUsd(summary.costUsd)}")
+    if (summary.budgetExhausted) append(" · monthly AI limit reached")
+}
+
+/** US dollars with cents. Amounts below one cent stay visible instead of rounding to zero. */
+internal fun formatUsd(value: Double): String = when {
+    value > 0 && value < 0.005 -> "<\$0.01"
+    else -> {
+        val cents = (value * 100).roundToLong()
+        "$" + formatAmount(cents / 100.0).let { if ('.' in it) it else "$it.00" }
+    }
+}
+
+internal fun matchHeadline(match: MatchResult): String = when (match.status) {
+    "assessed" -> "AI match ${match.score ?: 0}/100"
+    "not_assessable" -> "AI could not assess this job"
+    else -> "AI assessment: ${match.status}"
+}
+
+/** Met and not met always carry a verified quote. Unknown means the posting did not confirm it either way. */
+internal fun criterionLine(result: CriterionResult): String {
+    val verdict = when (result.verdict) {
+        "met" -> "Met"
+        "not_met" -> "Not met"
+        else -> "Unknown"
+    }
+    val importance = if (result.importance == Criterion.MUST_HAVE) "must-have" else "nice to have"
+    val support = result.evidence?.let { " — \u201C$it\u201D" } ?: " — not confirmed by the posting"
+    return "$verdict: ${result.text} ($importance)$support"
+}
+
+/** Compensation the AI read from the posting text. The quote it came from is shown next to it. */
+internal fun extractedSalaryLine(salary: Salary): String = salaryLine(salary) + " (read from the posting text)"
+
+internal fun assessmentFootnote(match: MatchResult): String =
+    "Assessed by ${match.model} · ${shortTimestamp(match.assessedAt)}" +
+        if (match.inputTruncated) " · long description was shortened" else ""
+
+internal fun keyStatusLine(key: AiKeyState): String {
+    val ending = key.hint?.let { " ending in \u2026$it" }.orEmpty()
+    return when (key.status) {
+        "missing" -> "No API key stored."
+        "active" -> "Key$ending is stored encrypted on the server."
+        "rejected" -> "Anthropic rejected the key$ending. Store a new key."
+        "unreadable" -> "The stored key can no longer be read on the server. Store it again."
+        else -> "Key status: ${key.status}"
+    }
+}
+
+internal fun usageLine(settings: AiSettings): String {
+    val usage = settings.usage
+    val calls = if (usage.calls == 1) "1 call" else "${usage.calls} calls"
+    val reserved = if (usage.reservedUsd > 0) ", ${formatUsd(usage.reservedUsd)} reserved for calls in progress" else ""
+    val limit = settings.monthlyLimitUsd
+    val left = if (limit == null) ". AI is off until you set a monthly limit."
+        else ". ${formatUsd(usage.remainingUsd ?: 0.0)} of ${formatUsd(limit)} left."
+    return "Since ${usage.periodStart}: ${formatUsd(usage.spentUsd)} spent in $calls$reserved$left"
+}
+
+internal fun modelLine(model: AiModel): String =
+    "${model.id} · \$${formatAmount(model.inputUsdPerMillionTokens)} input / " +
+        "\$${formatAmount(model.outputUsdPerMillionTokens)} output per million tokens"
+
+internal fun notReadyMessage(code: String): String = when (code) {
+    "matching_profile_empty" -> "Add matching criteria or a salary expectation in the Matching tab first."
+    "ai_not_configured" -> "Set a monthly AI limit in the Matching tab first."
+    "key_missing" -> "Store your Anthropic API key in the Matching tab first."
+    "key_rejected" -> "Anthropic rejected your API key. Store a new key in the Matching tab."
+    "key_unreadable" -> "Your stored key can no longer be read. Store it again in the Matching tab."
+    else -> "AI ranking cannot start yet ($code)."
+}
+
+/** A monthly AI limit as typed by the user. */
+internal sealed interface LimitInput {
+    /** Blank input. AI calls stay disabled. */
+    data object Off : LimitInput
+    data class Usd(val value: Double) : LimitInput
+}
+
+/** Blank turns AI off. Otherwise 0.01 to 1000 USD with at most two decimals. Anything else is null. */
+internal fun parseMonthlyLimit(text: String): LimitInput? {
+    val trimmed = text.trim().removePrefix("$").trim()
+    if (trimmed.isEmpty()) return LimitInput.Off
+    if (!Regex("""\d{1,4}([.,]\d{1,2})?""").matches(trimmed)) return null
+    val value = trimmed.replace(',', '.').toDoubleOrNull() ?: return null
+    return if (value >= 0.01 && value <= 1000.0) LimitInput.Usd(value) else null
+}
+
+internal fun limitText(limit: Double?): String = limit?.let { formatAmount(it).replace(",", "") }.orEmpty()
+
+/** Accepts 80000, 80,000, 80.000, 80 000 and up to two decimals. Returns null for anything else or outside 1 to 100 million. */
+internal fun parseAmount(text: String): Double? {
+    val compact = text.trim().filterNot { it == ' ' || it == '\u00A0' || it == '\'' || it == '_' }
+    val plain = when {
+        Regex("""\d{1,3}(,\d{3})+(\.\d{1,2})?""").matches(compact) -> compact.replace(",", "")
+        Regex("""\d{1,3}(\.\d{3})+(,\d{1,2})?""").matches(compact) -> compact.replace(".", "").replace(',', '.')
+        Regex("""\d+([.,]\d{1,2})?""").matches(compact) -> compact.replace(',', '.')
+        else -> return null
+    }
+    return plain.toDoubleOrNull()?.takeIf { it >= 1.0 && it <= 100_000_000.0 }
+}
+
+/** Distinct, trimmed, non-blank criteria in input order. The backend rejects duplicates that differ only in case. */
+internal fun cleanCriteria(rows: List<Criterion>): List<Criterion> {
+    val seen = HashSet<String>()
+    return rows.map { it.copy(text = it.text.trim()) }.filter { it.text.isNotEmpty() && seen.add(it.text.lowercase()) }
+}

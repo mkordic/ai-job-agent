@@ -33,6 +33,8 @@ services:
       DB_PASSWORD: ${DB_PASSWORD:?Run scripts/init-local-env}
       REDIS_HOST: redis
       GOOGLE_SERVER_CLIENT_ID: ${GOOGLE_SERVER_CLIENT_ID:-}
+      # Encrypts stored BYOK API keys. Without it the API refuses to store keys and AI matching stays off.
+      SECRETS_MASTER_KEY: ${SECRETS_MASTER_KEY:-}
       JAVA_TOOL_OPTIONS: -Xmx384m
     ports: ["127.0.0.1:8080:8080"]
     depends_on:
@@ -47,6 +49,8 @@ services:
       DB_PASSWORD: ${DB_PASSWORD:?Run scripts/init-local-env}
       REDIS_HOST: redis
       DISCOVERY_INTERVAL_MINUTES: ${DISCOVERY_INTERVAL_MINUTES:-60}
+      # Decrypts the user's key for matching runs. Must equal the API's value.
+      SECRETS_MASTER_KEY: ${SECRETS_MASTER_KEY:-}
       JAVA_TOOL_OPTIONS: -Xmx256m
     depends_on:
       postgres: {condition: service_healthy}

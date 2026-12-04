@@ -17,13 +17,15 @@ private object CurrentSession {
     var value by mutableStateOf<AppSession?>(null)
 }
 
-private val tabs = listOf("Inbox", "Filtered", "Profile")
+private val tabs = listOf("Inbox", "Filtered", "Matching", "Profile")
+private const val MATCHING_TAB = 2
 
 /** Fills the remaining height. Signed-out content scrolls; signed-in tabs manage their own scrolling. */
 @Composable
 internal fun AccountPanel(
     accounts: AccountApi,
     jobs: JobsApi,
+    matching: MatchingApi,
     google: GoogleSignInLauncher,
     modifier: Modifier = Modifier,
 ) {
@@ -85,6 +87,8 @@ internal fun AccountPanel(
         Unit
     }
     var tab by rememberSaveable { mutableIntStateOf(0) }
+    var sortWire by rememberSaveable { mutableStateOf(JobSort.Rank.wire) }
+    val sort = JobSort.entries.firstOrNull { it.wire == sortWire } ?: JobSort.Rank
 
     Column(modifier.fillMaxWidth()) {
         PrimaryTabRow(selectedTabIndex = tab) {
@@ -95,14 +99,30 @@ internal fun AccountPanel(
         key(session) {
             val token = session.accessToken
             when (tab) {
-                0 -> JobList(jobs, token, JobView.Inbox, expire, Modifier.weight(1f)) { refresh ->
-                    DiscoveryPanel(jobs, token, expire, refresh)
+                0 -> JobList(jobs, token, JobView.Inbox, sort, expire, Modifier.weight(1f)) { refresh ->
+                    var statusKey by remember { mutableIntStateOf(0) }
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        DiscoveryPanel(jobs, token, expire) {
+                            refresh()
+                            statusKey++
+                        }
+                        MatchingPanel(matching, token, statusKey, expire, onOpenSettings = { tab = MATCHING_TAB })
+                        SortChips(sort) { sortWire = it.wire }
+                    }
                 }
-                1 -> JobList(jobs, token, JobView.Filtered, expire, Modifier.weight(1f)) { refresh ->
+                1 -> JobList(jobs, token, JobView.Filtered, JobSort.Recent, expire, Modifier.weight(1f)) { refresh ->
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("Jobs your preferences excluded. Each card shows why.", style = MaterialTheme.typography.bodySmall)
                         OutlinedButton(onClick = refresh) { Text("Refresh") }
                     }
+                }
+                MATCHING_TAB -> Column(
+                    Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(24.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    MatchingProfileEditor(matching, token, expire)
+                    HorizontalDivider()
+                    AiSettingsEditor(matching, token, expire)
                 }
                 else -> Column(
                     Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(24.dp),

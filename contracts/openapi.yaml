@@ -1,8 +1,8 @@
 openapi: 3.0.3
 info:
   title: AI Job Agent
-  version: 0.3.0
-  description: Service probes, Google identity exchange, application sessions, the signed-in user profile, search preferences, job discovery runs and the personal job inbox.
+  version: 0.4.0
+  description: Service probes, Google identity exchange, application sessions, the signed-in user profile, search preferences, job discovery runs, the personal job inbox, AI matching settings with a bring-your-own-key budget, and AI matching runs.
 paths:
   /health/live:
     get:
@@ -134,10 +134,14 @@ paths:
   /v1/me/jobs:
     get:
       operationId: listMyJobs
-      description: Unexpired jobs discovered for the signed-in user, newest publication first. The inbox view holds jobs without blocking reasons. The filtered view holds jobs with at least one blocking reason.
+      description: Unexpired jobs discovered for the signed-in user. The inbox view holds jobs without blocking reasons. The filtered view holds jobs with at least one blocking reason, including a must-have criterion that an AI assessment found unmet. A cursor is valid only with the sort that produced it.
       security: [{appSession: []}]
       parameters:
         - {name: view, in: query, schema: {type: string, enum: [inbox, filtered], default: inbox}}
+        - name: sort
+          in: query
+          description: rank orders assessed jobs by descending match score, then unassessed jobs, each newest publication first. recent orders by newest publication only.
+          schema: {type: string, enum: [rank, recent], default: rank}
         - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 50, default: 20}}
         - {name: cursor, in: query, description: Opaque value from nextCursor., schema: {type: string, maxLength: 200}}
       responses:
@@ -148,6 +152,103 @@ paths:
               schema: {$ref: '#/components/schemas/JobPage'}
         '400': {$ref: '#/components/responses/InvalidInput'}
         '401': {$ref: '#/components/responses/Unauthorized'}
+  /v1/me/matching-profile:
+    get:
+      operationId: getMyMatchingProfile
+      security: [{appSession: []}]
+      responses:
+        '200': {$ref: '#/components/responses/MatchingProfile'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+    put:
+      operationId: replaceMyMatchingProfile
+      description: Replace the self-reported criteria and salary expectation used for AI matching. Changing them makes earlier assessments stale. Stale assessments are hidden until the next matching run assesses the job again.
+      security: [{appSession: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/MatchingProfile'}
+      responses:
+        '200': {$ref: '#/components/responses/MatchingProfile'}
+        '400': {$ref: '#/components/responses/InvalidInput'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '413': {description: Request exceeds 16 KiB.}
+        '415': {description: JSON content type required.}
+  /v1/me/ai-settings:
+    get:
+      operationId: getMyAiSettings
+      security: [{appSession: []}]
+      responses:
+        '200': {$ref: '#/components/responses/AiSettings'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+    put:
+      operationId: replaceMyAiSettings
+      description: Choose the provider, the model and the monthly spend limit. A null limit disables AI calls. The limit covers calls already reserved or settled in the current UTC calendar month.
+      security: [{appSession: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/AiSettingsUpdate'}
+      responses:
+        '200': {$ref: '#/components/responses/AiSettings'}
+        '400': {$ref: '#/components/responses/InvalidInput'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '413': {description: Request exceeds 16 KiB.}
+        '415': {description: JSON content type required.}
+  /v1/me/ai-key:
+    put:
+      operationId: replaceMyAiKey
+      description: Store the user's own provider API key, encrypted at rest. The key is never returned. Only its last four characters are shown.
+      security: [{appSession: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/AiKey'}
+      responses:
+        '200': {$ref: '#/components/responses/AiSettings'}
+        '400': {$ref: '#/components/responses/InvalidInput'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '413': {description: Request exceeds 16 KiB.}
+        '415': {description: JSON content type required.}
+        '503': {description: Secret encryption is not configured on the server.}
+    delete:
+      operationId: deleteMyAiKey
+      description: Delete the stored key. AI calls stop until a new key is stored. Spend records are kept.
+      security: [{appSession: []}]
+      responses:
+        '200': {$ref: '#/components/responses/AiSettings'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+  /v1/me/matching-runs:
+    post:
+      operationId: requestMatchingRun
+      description: Queue an on-demand AI matching run. A run assesses up to 20 inbox jobs without a current assessment, newest first, and stops when the next call could exceed the monthly limit. While a run is queued or running, the same run is returned.
+      security: [{appSession: []}]
+      responses:
+        '202':
+          description: Queued or already active run.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/MatchingRun'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '409':
+          description: Matching cannot run yet.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Problem'}
+  /v1/me/matching-runs/latest:
+    get:
+      operationId: getLatestMatchingRun
+      security: [{appSession: []}]
+      responses:
+        '200':
+          description: Most recently requested matching run.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/MatchingRun'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {description: No matching run exists for this user.}
 components:
   securitySchemes:
     appSession: {type: http, scheme: bearer, bearerFormat: opaque}
@@ -159,6 +260,16 @@ components:
       content:
         application/json:
           schema: {$ref: '#/components/schemas/SearchPreferences'}
+    MatchingProfile:
+      description: Current user's matching criteria. The list starts empty and the expectation starts as null.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/MatchingProfile'}
+    AiSettings:
+      description: Current user's AI provider, model, key status, monthly limit and spend.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/AiSettings'}
     Profile:
       description: Current user's self-reported profile. All fields start as null.
       content:
@@ -229,7 +340,7 @@ components:
         nextCursor: {type: string, nullable: true}
     JobCard:
       type: object
-      required: [id, title, companyName, excerpt, applicationUrl, source, employmentType, seniority, salary, locationRestrictions, publishedAt, expiresAt, reasons]
+      required: [id, title, companyName, excerpt, applicationUrl, source, employmentType, seniority, salary, locationRestrictions, publishedAt, expiresAt, reasons, match]
       properties:
         id: {type: string, format: uuid}
         title: {type: string}
@@ -254,6 +365,151 @@ components:
         reasons:
           type: array
           items: {$ref: '#/components/schemas/FilterReason'}
+        match:
+          nullable: true
+          description: Null until a matching run assesses this job against the current matching profile.
+          allOf: [{$ref: '#/components/schemas/MatchResult'}]
+    MatchResult:
+      type: object
+      required: [status, score, criteria, salary, inputTruncated, model, assessedAt]
+      properties:
+        status: {type: string, enum: [assessed, not_assessable], description: not_assessable means the model declined or returned output that failed validation. The job is not sent again until its content or the matching profile changes.}
+        score:
+          type: integer
+          minimum: 0
+          maximum: 100
+          nullable: true
+          description: 'Computed by the service from the verdicts. Met must-haves weigh 3, met nice-to-haves 1 and a salary at or above the expectation 2. Unknown verdicts add nothing. Null unless assessed.'
+        criteria:
+          type: array
+          items: {$ref: '#/components/schemas/CriterionResult'}
+        salary:
+          nullable: true
+          description: Compensation found in the posting text when the listing fields disclose none. provenance is ai_extracted and evidence quotes the posting.
+          allOf: [{$ref: '#/components/schemas/Salary'}]
+        inputTruncated: {type: boolean, description: True when the description was shortened before the assessment. Verdicts about the omitted text stay unknown.}
+        model: {type: string}
+        assessedAt: {type: string, format: date-time}
+    CriterionResult:
+      type: object
+      required: [text, importance, verdict, evidence]
+      properties:
+        text: {type: string}
+        importance: {type: string, enum: [must_have, nice_to_have]}
+        verdict: {type: string, enum: [met, not_met, unknown], description: met and not_met require a verbatim quote from the posting. Unverified quotes become unknown.}
+        evidence: {type: string, nullable: true, description: Verbatim quote from the posting.}
+    MatchingProfile:
+      type: object
+      additionalProperties: false
+      required: [criteria, salaryExpectation]
+      properties:
+        criteria:
+          type: array
+          maxItems: 12
+          items: {$ref: '#/components/schemas/Criterion'}
+        salaryExpectation:
+          nullable: true
+          allOf: [{$ref: '#/components/schemas/SalaryExpectation'}]
+    Criterion:
+      type: object
+      additionalProperties: false
+      required: [text, importance]
+      properties:
+        text:
+          type: string
+          minLength: 3
+          maxLength: 160
+          description: 'Trimmed self-reported requirement without control characters, for example "Fully remote from Serbia". Duplicates are rejected case-insensitively.'
+        importance: {type: string, enum: [must_have, nice_to_have], description: An unmet must-have moves the job to the filtered view.}
+    SalaryExpectation:
+      type: object
+      additionalProperties: false
+      required: [minimum, currency, period]
+      properties:
+        minimum:
+          type: number
+          minimum: 1
+          maximum: 100000000
+          description: 'Gross amount. Compared only with salaries in the same currency, after annualizing with 2080 hours, 52 weeks, 26 fortnights or 12 months.'
+        currency: {type: string, pattern: '^[A-Z]{3}$', description: ISO 4217 code.}
+        period: {type: string, enum: [hourly, weekly, fortnightly, monthly, annual]}
+    AiSettings:
+      type: object
+      required: [provider, model, monthlyLimitUsd, key, usage, models]
+      properties:
+        provider: {type: string, enum: [anthropic]}
+        model: {type: string, description: One of the ids in models.}
+        monthlyLimitUsd: {type: number, nullable: true, description: Null disables AI calls.}
+        key:
+          type: object
+          required: [status, hint]
+          properties:
+            status: {type: string, enum: [missing, active, rejected, unreadable], description: rejected means the provider refused the key. unreadable means the server encryption key changed. Both require storing the key again.}
+            hint: {type: string, nullable: true, description: Last four characters of the stored key.}
+        usage: {$ref: '#/components/schemas/AiUsage'}
+        models:
+          type: array
+          items: {$ref: '#/components/schemas/AiModel'}
+    AiUsage:
+      type: object
+      required: [periodStart, spentUsd, reservedUsd, remainingUsd, calls]
+      properties:
+        periodStart: {type: string, format: date, description: First day of the current UTC calendar month.}
+        spentUsd:
+          type: number
+          description: 'Settled cost of this month''s calls, computed from the provider''s reported token usage and the list prices in models. Calls with an unknown outcome are charged at their reserved maximum.'
+        reservedUsd: {type: number, description: Maximum cost of calls in flight.}
+        remainingUsd: {type: number, nullable: true}
+        calls: {type: integer, minimum: 0}
+    AiModel:
+      type: object
+      required: [id, inputUsdPerMillionTokens, outputUsdPerMillionTokens, pricesAsOf]
+      properties:
+        id: {type: string, example: claude-opus-5-5}
+        inputUsdPerMillionTokens: {type: number}
+        outputUsdPerMillionTokens: {type: number}
+        pricesAsOf: {type: string, format: date}
+    AiSettingsUpdate:
+      type: object
+      additionalProperties: false
+      required: [provider, model, monthlyLimitUsd]
+      properties:
+        provider: {type: string, enum: [anthropic]}
+        model: {type: string}
+        monthlyLimitUsd: {type: number, nullable: true, minimum: 0.01, maximum: 1000, description: At most two decimal places.}
+    AiKey:
+      type: object
+      additionalProperties: false
+      required: [provider, apiKey]
+      properties:
+        provider: {type: string, enum: [anthropic]}
+        apiKey: {type: string, minLength: 20, maxLength: 512, writeOnly: true, description: Printable ASCII without spaces. Anthropic keys start with sk-ant-.}
+    MatchingRun:
+      type: object
+      required: [status, trigger, requestedAt, finishedAt, summary]
+      properties:
+        status: {type: string, enum: [queued, running, succeeded, failed]}
+        trigger: {type: string, enum: [after_discovery, on_demand]}
+        requestedAt: {type: string, format: date-time}
+        finishedAt: {type: string, format: date-time, nullable: true}
+        summary:
+          nullable: true
+          description: Present after success.
+          allOf: [{$ref: '#/components/schemas/MatchingSummary'}]
+    MatchingSummary:
+      type: object
+      required: [assessed, notAssessable, remaining, budgetExhausted, costUsd]
+      properties:
+        assessed: {type: integer, minimum: 0}
+        notAssessable: {type: integer, minimum: 0}
+        remaining: {type: integer, minimum: 0, description: Inbox jobs still without a current assessment.}
+        budgetExhausted: {type: boolean, description: True when the run stopped because the next call could exceed the monthly limit.}
+        costUsd: {type: number}
+    Problem:
+      type: object
+      required: [code]
+      properties:
+        code: {type: string, enum: [ai_not_configured, key_missing, key_rejected, key_unreadable, matching_profile_empty]}
     SourceAttribution:
       type: object
       required: [name, url]
@@ -268,12 +524,13 @@ components:
         max: {type: number, nullable: true}
         currency: {type: string, pattern: '^[A-Z]{3}$'}
         period: {type: string, enum: [hourly, weekly, fortnightly, monthly, annual]}
-        provenance: {type: string, enum: [listing], description: listing means the source's structured compensation fields.}
+        provenance: {type: string, enum: [listing, ai_extracted], description: listing means the source's structured compensation fields. ai_extracted means an AI assessment found it in the posting text.}
+        evidence: {type: string, nullable: true, description: Verbatim quote from the posting. Present for ai_extracted.}
     FilterReason:
       type: object
       required: [code, blocking, detail]
       properties:
-        code: {type: string, enum: [location_not_eligible, location_unknown, excluded_term, duplicate, salary_undisclosed]}
+        code: {type: string, enum: [location_not_eligible, location_unknown, excluded_term, duplicate, salary_undisclosed, must_have_not_met, salary_below_expectation]}
         blocking: {type: boolean, description: True moves the job to the filtered view.}
         detail: {type: string}
     Live:

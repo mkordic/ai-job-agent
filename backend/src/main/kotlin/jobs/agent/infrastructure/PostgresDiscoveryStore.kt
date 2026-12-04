@@ -1,6 +1,5 @@
 package jobs.agent.infrastructure
 
-import java.sql.Connection
 import java.sql.ResultSet
 import java.sql.Timestamp
 import java.sql.Types
@@ -14,10 +13,12 @@ import jobs.agent.discovery.DiscoveryRuns
 import jobs.agent.discovery.DiscoverySchedule
 import jobs.agent.discovery.DuplicateRef
 import jobs.agent.discovery.Evaluation
+import jobs.agent.discovery.CriterionResult
 import jobs.agent.discovery.FilterReason
 import jobs.agent.discovery.InboxCandidate
 import jobs.agent.discovery.InboxCounts
 import jobs.agent.discovery.InboxItem
+import jobs.agent.discovery.InboxSort
 import jobs.agent.discovery.JobCatalog
 import jobs.agent.discovery.JobFacts
 import jobs.agent.discovery.JobInbox
@@ -25,11 +26,13 @@ import jobs.agent.discovery.PageKey
 import jobs.agent.discovery.ProfileFacts
 import jobs.agent.discovery.QueryCursor
 import jobs.agent.discovery.Salary
+import jobs.agent.discovery.SalaryDto
 import jobs.agent.discovery.SalaryPeriod
 import jobs.agent.discovery.SearchPreferences
 import jobs.agent.discovery.SearchPreferencesStore
 import jobs.agent.discovery.SourceJob
 import jobs.agent.discovery.StoredJob
+import jobs.agent.discovery.StoredMatch
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -218,20 +221,36 @@ class PostgresDiscoveryStore(private val database: DataSource) :
         }
     }
 
-    override fun page(userId: UUID, blocked: Boolean, after: PageKey?, limit: Int): List<InboxItem> = database.connection.use { db ->
-        val keyset = if (after == null) "" else "AND (j.published_at, j.id) < (?, ?)"
+    override fun page(
+        userId: UUID, blocked: Boolean, sort: InboxSort, after: PageKey?, limit: Int, matchContext: ByteArray?,
+    ): List<InboxItem> = database.connection.use { db ->
+        val keyset = when {
+            after == null -> ""
+            sort == InboxSort.Rank -> "WHERE (x.rank, x.published_at, x.id) < (?, ?, ?)"
+            else -> "WHERE (x.published_at, x.id) < (?, ?)"
+        }
+        val order = if (sort == InboxSort.Rank) "x.rank DESC, x.published_at DESC, x.id DESC" else "x.published_at DESC, x.id DESC"
         db.prepareStatement("""
-            SELECT j.id, j.source, j.source_url, j.application_url, j.title, j.company_name, j.excerpt, j.employment_type,
-                j.seniority, j.salary_min, j.salary_max, j.salary_currency, j.salary_period, j.salary_provenance,
-                j.location_restrictions, j.published_at, j.expires_at, e.reasons::text AS reasons
-            FROM inbox_entry e JOIN job_posting j ON j.id = e.job_id
-            WHERE e.user_id = ? AND e.blocked = ? AND (j.expires_at IS NULL OR j.expires_at > now()) $keyset
-            ORDER BY j.published_at DESC, j.id DESC LIMIT ?
+            SELECT * FROM (
+                SELECT j.id, j.source, j.source_url, j.application_url, j.title, j.company_name, j.excerpt, j.employment_type,
+                    j.seniority, j.salary_min, j.salary_max, j.salary_currency, j.salary_period, j.salary_provenance,
+                    j.location_restrictions, j.published_at, j.expires_at, e.reasons::text AS reasons,
+                    m.status AS match_status, m.score AS match_score, m.blocked AS match_blocked, m.criteria::text AS match_criteria,
+                    m.salary::text AS match_salary, m.reasons::text AS match_reasons, m.input_truncated AS match_truncated,
+                    m.model AS match_model, m.assessed_at AS match_assessed_at,
+                    CASE WHEN m.status = 'assessed' THEN m.score::int ELSE ${StoredMatch.UNRANKED} END AS rank
+                FROM inbox_entry e JOIN job_posting j ON j.id = e.job_id
+                LEFT JOIN job_match m ON ${currentMatch(matchContext)}
+                WHERE e.user_id = ? AND (e.blocked OR coalesce(m.blocked, false)) = ? AND (j.expires_at IS NULL OR j.expires_at > now())
+            ) x $keyset
+            ORDER BY $order LIMIT ?
         """.trimIndent()).use { stmt ->
             var i = 0
+            if (matchContext != null) stmt.setBytes(++i, matchContext)
             stmt.setObject(++i, userId)
             stmt.setBoolean(++i, blocked)
             if (after != null) {
+                if (sort == InboxSort.Rank) stmt.setInt(++i, requireNotNull(after.rank))
                 stmt.setTimestamp(++i, Timestamp.from(after.publishedAt))
                 stmt.setObject(++i, after.jobId)
             }
@@ -257,19 +276,36 @@ class PostgresDiscoveryStore(private val database: DataSource) :
                         publishedAt = getTimestamp("published_at").toInstant(),
                         expiresAt = getTimestamp("expires_at")?.toInstant(),
                         reasons = Json.decodeFromString(reasonsSerializer, getString("reasons")),
+                        match = getString("match_status")?.let { status ->
+                            StoredMatch(
+                                status = status,
+                                score = getInt("match_score").takeUnless { wasNull() },
+                                blocked = getBoolean("match_blocked"),
+                                criteria = Json.decodeFromString(criteriaSerializer, getString("match_criteria")),
+                                salary = getString("match_salary")?.let { Json.decodeFromString(SalaryDto.serializer(), it) },
+                                reasons = Json.decodeFromString(reasonsSerializer, getString("match_reasons")),
+                                inputTruncated = getBoolean("match_truncated"),
+                                model = getString("match_model"),
+                                assessedAt = getTimestamp("match_assessed_at").toInstant(),
+                            )
+                        },
                     )
                 }
             }
         }
     }
 
-    override fun counts(userId: UUID): InboxCounts = database.connection.use { db ->
+    override fun counts(userId: UUID, matchContext: ByteArray?): InboxCounts = database.connection.use { db ->
         db.prepareStatement("""
-            SELECT count(*) FILTER (WHERE NOT e.blocked), count(*) FILTER (WHERE e.blocked)
+            SELECT count(*) FILTER (WHERE NOT (e.blocked OR coalesce(m.blocked, false))),
+                count(*) FILTER (WHERE e.blocked OR coalesce(m.blocked, false))
             FROM inbox_entry e JOIN job_posting j ON j.id = e.job_id
+            LEFT JOIN job_match m ON ${currentMatch(matchContext)}
             WHERE e.user_id = ? AND (j.expires_at IS NULL OR j.expires_at > now())
         """.trimIndent()).use {
-            it.setObject(1, userId)
+            var i = 0
+            if (matchContext != null) it.setBytes(++i, matchContext)
+            it.setObject(++i, userId)
             it.executeQuery().use { rows -> rows.next(); InboxCounts(rows.getInt(1), rows.getInt(2)) }
         }
     }
@@ -316,6 +352,11 @@ class PostgresDiscoveryStore(private val database: DataSource) :
 
     private companion object {
         val reasonsSerializer = ListSerializer(FilterReason.serializer())
+        val criteriaSerializer = ListSerializer(CriterionResult.serializer())
+
+        /** Join condition for an assessment of the job's current content in the user's current matching context. */
+        fun currentMatch(matchContext: ByteArray?) = if (matchContext == null) "false"
+            else "m.user_id = e.user_id AND m.job_id = e.job_id AND m.evaluation_hash = sha256(j.content_hash || ?::bytea)"
 
         const val CANDIDATE_SELECT = """
             SELECT j.id, j.content_hash, j.duplicate_of, j.title, j.company_name, j.categories, j.description,
@@ -328,21 +369,5 @@ class PostgresDiscoveryStore(private val database: DataSource) :
         const val EVALUATION_HASH_OF_VALUES = "sha256(decode(v.content_hash, 'hex') || convert_to(v.duplicate_of, 'UTF8') || ?::bytea)"
         const val RECORD_BATCH = 1_000
 
-        fun ResultSet.strings(column: String): List<String> =
-            (getArray(column)?.array as? Array<*>)?.map { it as String } ?: emptyList()
-
-        inline fun <T> ResultSet.collect(map: ResultSet.() -> T): List<T> = buildList { while (next()) add(map()) }
-
-        inline fun <T> Connection.transaction(block: () -> T): T {
-            autoCommit = false
-            try {
-                return block().also { commit() }
-            } catch (e: Throwable) {
-                rollback()
-                throw e
-            } finally {
-                autoCommit = true
-            }
-        }
     }
 }

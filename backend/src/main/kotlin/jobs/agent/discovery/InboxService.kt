@@ -26,13 +26,36 @@ data class JobCard(
     val publishedAt: String,
     val expiresAt: String?,
     val reasons: List<FilterReason>,
+    val match: MatchDto?,
 )
 
 @Serializable
 data class SourceAttribution(val name: String, val url: String)
 
 @Serializable
-data class SalaryDto(val min: Double?, val max: Double?, val currency: String, val period: String, val provenance: String)
+data class SalaryDto(
+    val min: Double?,
+    val max: Double?,
+    val currency: String,
+    val period: String,
+    val provenance: String,
+    /** Verbatim quote from the posting. Present for AI-extracted compensation. */
+    val evidence: String? = null,
+)
+
+@Serializable
+data class CriterionResult(val text: String, val importance: String, val verdict: String, val evidence: String?)
+
+@Serializable
+data class MatchDto(
+    val status: String,
+    val score: Int?,
+    val criteria: List<CriterionResult>,
+    val salary: SalaryDto?,
+    val inputTruncated: Boolean,
+    val model: String,
+    val assessedAt: String,
+)
 
 class InvalidCursor : Exception()
 
@@ -42,6 +65,8 @@ class InboxService(
     private val preferences: SearchPreferencesStore,
     private val profiles: ProfileFacts,
     private val registry: ConnectorRegistry,
+    /** The user's current matching context key, or null without a matching profile. */
+    private val matchContext: (UUID) -> ByteArray? = { null },
 ) {
     /** Evaluates the given postings for the user and returns how many are new to the user. */
     fun evaluate(userId: UUID, jobIds: Collection<UUID>, context: EvaluationContext): Int {
@@ -62,16 +87,20 @@ class InboxService(
 
     fun context(userId: UUID) = EvaluationContext(preferences.preferences(userId).excludedTerms, profiles.countryCode(userId))
 
-    fun page(userId: UUID, view: InboxView, cursor: String?, limit: Int): JobPage {
-        val after = cursor?.let(::decodeCursor)
+    fun page(userId: UUID, view: InboxView, sort: InboxSort, cursor: String?, limit: Int): JobPage {
+        val after = cursor?.let { decodeCursor(it, sort) }
         refresh(userId, context(userId))
-        val rows = inbox.page(userId, view == InboxView.Filtered, after, limit + 1)
+        val rows = inbox.page(userId, view == InboxView.Filtered, sort, after, limit + 1, matchContext(userId))
         val items = rows.take(limit)
-        val next = if (rows.size > limit) items.last().let { encodeCursor(PageKey(it.publishedAt, it.jobId)) } else null
+        val next = if (rows.size > limit) {
+            items.last().let { encodeCursor(PageKey(it.publishedAt, it.jobId, if (sort == InboxSort.Rank) rankOf(it) else null)) }
+        } else null
         return JobPage(items.map(::card), next)
     }
 
-    fun counts(userId: UUID) = inbox.counts(userId)
+    fun counts(userId: UUID) = inbox.counts(userId, matchContext(userId))
+
+    private fun rankOf(item: InboxItem) = item.match?.rank ?: StoredMatch.UNRANKED
 
     private fun card(item: InboxItem) = JobCard(
         id = item.jobId.toString(),
@@ -86,7 +115,10 @@ class InboxService(
         locationRestrictions = item.locationRestrictions,
         publishedAt = item.publishedAt.toString(),
         expiresAt = item.expiresAt?.toString(),
-        reasons = item.reasons,
+        reasons = item.reasons + item.match?.reasons.orEmpty(),
+        match = item.match?.let {
+            MatchDto(it.status, it.score, it.criteria, it.salary, it.inputTruncated, it.model, it.assessedAt.toString())
+        },
     )
 
     companion object {
@@ -98,12 +130,25 @@ class InboxService(
             return MessageDigest.getInstance("SHA-256").digest(canonical.toByteArray(Charsets.UTF_8))
         }
 
-        fun encodeCursor(key: PageKey): String =
-            Base64.getUrlEncoder().withoutPadding().encodeToString("${key.publishedAt}|${key.jobId}".toByteArray(Charsets.UTF_8))
+        /** Recent cursors hold "time|id". Rank cursors hold "rank|time|id". */
+        fun encodeCursor(key: PageKey): String {
+            val plain = listOfNotNull(key.rank?.toString(), key.publishedAt.toString(), key.jobId.toString()).joinToString("|")
+            return Base64.getUrlEncoder().withoutPadding().encodeToString(plain.toByteArray(Charsets.UTF_8))
+        }
 
-        fun decodeCursor(value: String): PageKey = try {
-            val (time, id) = String(Base64.getUrlDecoder().decode(value), Charsets.UTF_8).split('|').also { require(it.size == 2) }
-            PageKey(Instant.parse(time), UUID.fromString(id))
+        fun decodeCursor(value: String, sort: InboxSort): PageKey = try {
+            val parts = String(Base64.getUrlDecoder().decode(value), Charsets.UTF_8).split('|')
+            when (sort) {
+                InboxSort.Recent -> {
+                    require(parts.size == 2)
+                    PageKey(Instant.parse(parts[0]), UUID.fromString(parts[1]))
+                }
+                InboxSort.Rank -> {
+                    require(parts.size == 3)
+                    val rank = requireNotNull(parts[0].toIntOrNull()?.takeIf { it in StoredMatch.UNRANKED..100 })
+                    PageKey(Instant.parse(parts[1]), UUID.fromString(parts[2]), rank)
+                }
+            }
         } catch (_: IllegalArgumentException) {
             throw InvalidCursor()
         } catch (_: java.time.format.DateTimeParseException) {

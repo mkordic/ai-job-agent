@@ -25,6 +25,19 @@ class JobsApiTest {
               "publishedAt": "2026-12-01T10:00:00Z",
               "expiresAt": "2027-01-01T10:00:00Z",
               "reasons": [],
+              "match": {
+                "status": "assessed",
+                "score": 83,
+                "criteria": [
+                  {"text": "Kotlin", "importance": "must_have", "verdict": "met", "evidence": "Build the Android app."},
+                  {"text": "Fully remote", "importance": "nice_to_have", "verdict": "unknown", "evidence": null}
+                ],
+                "salary": null,
+                "inputTruncated": false,
+                "model": "claude-opus-5-5",
+                "assessedAt": "2026-12-04T10:02:00Z",
+                "futureField": 1
+              },
               "futureField": "ignored"
             },
             {
@@ -42,8 +55,18 @@ class JobsApiTest {
               "expiresAt": null,
               "reasons": [
                 {"code": "location_not_eligible", "blocking": true, "detail": "Restricted to United States"},
-                {"code": "salary_undisclosed", "blocking": false, "detail": "Salary not disclosed"}
-              ]
+                {"code": "salary_undisclosed", "blocking": false, "detail": "Salary not disclosed"},
+                {"code": "must_have_not_met", "blocking": true, "detail": "\"Kotlin\" is not met. The posting says: \"Swift only\""}
+              ],
+              "match": {
+                "status": "assessed",
+                "score": 0,
+                "criteria": [{"text": "Kotlin", "importance": "must_have", "verdict": "not_met", "evidence": "Swift only"}],
+                "salary": {"min": 5000, "max": null, "currency": "USD", "period": "monthly", "provenance": "ai_extracted", "evidence": "USD 5,000 per month"},
+                "inputTruncated": true,
+                "model": "claude-opus-5-5",
+                "assessedAt": "2026-12-04T10:03:00Z"
+              }
             }
           ],
           "nextCursor": "abc+/=="
@@ -79,9 +102,11 @@ class JobsApiTest {
                 HttpMethod.Get to "/v1/me/jobs" -> {
                     if (url.parameters["cursor"] == null) {
                         assertEquals("inbox", url.parameters["view"])
+                        assertEquals("rank", url.parameters["sort"])
                         assertEquals("20", url.parameters["limit"])
                     } else {
                         assertEquals("filtered", url.parameters["view"])
+                        assertEquals("recent", url.parameters["sort"])
                         assertEquals("5", url.parameters["limit"])
                         assertEquals("abc+/==", url.parameters["cursor"])
                         assertTrue("cursor=abc%2B%2F%3D%3D" in url.encodedQuery)
@@ -111,6 +136,16 @@ class JobsApiTest {
             assertEquals(SourceAttribution("Himalayas", "https://himalayas.app/companies/example/jobs/android"), first.source)
             assertEquals(listOf("Senior"), first.seniority)
             assertTrue(first.locationRestrictions.isEmpty())
+            val match = assertNotNull(first.match)
+            assertEquals(83, match.score)
+            assertEquals(
+                listOf(
+                    CriterionResult("Kotlin", "must_have", "met", "Build the Android app."),
+                    CriterionResult("Fully remote", "nice_to_have", "unknown", null),
+                ),
+                match.criteria,
+            )
+            assertNull(match.salary)
             val second = page.items[1]
             assertNull(second.salary)
             assertNull(second.employmentType)
@@ -120,10 +155,14 @@ class JobsApiTest {
                 listOf(
                     FilterReason("location_not_eligible", true, "Restricted to United States"),
                     FilterReason("salary_undisclosed", false, "Salary not disclosed"),
+                    FilterReason("must_have_not_met", true, "\"Kotlin\" is not met. The posting says: \"Swift only\""),
                 ),
                 second.reasons,
             )
-            api.jobs("session", JobView.Filtered, cursor = "abc+/==", limit = 5)
+            val extracted = assertNotNull(second.match).salary
+            assertEquals(Salary(5000.0, null, "USD", "monthly", "ai_extracted", "USD 5,000 per month"), extracted)
+            assertTrue(second.match!!.inputTruncated)
+            api.jobs("session", JobView.Filtered, JobSort.Recent, cursor = "abc+/==", limit = 5)
         }
         assertEquals(
             listOf(

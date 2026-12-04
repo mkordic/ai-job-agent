@@ -4,6 +4,7 @@ import com.zaxxer.hikari.HikariConfig
 import com.zaxxer.hikari.HikariDataSource
 import java.sql.SQLException
 import javax.sql.DataSource
+import jobs.agent.security.SecretBox
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.flywaydb.core.Flyway
@@ -22,6 +23,10 @@ class ServiceDependencies(
     val accounts = PostgresAccounts(database)
     val tasks = PostgresTaskQueue(database)
     val discovery = PostgresDiscoveryStore(database)
+    val matching = PostgresMatchingStore(database)
+    /** Null when SECRETS_MASTER_KEY is unset. AI keys can then be neither stored nor used. */
+    val secrets: SecretBox? = SecretBox.fromEnvironment()
+    val apiKeys = PostgresApiKeyVault(database, secrets)
     val rateLimiter by lazy {
         val config = DefaultJedisClientConfig.builder().connectionTimeoutMillis(2000).socketTimeoutMillis(2000).build()
         RedisRateLimiter(JedisPooled(HostAndPort(redisHost, redisPort), config))

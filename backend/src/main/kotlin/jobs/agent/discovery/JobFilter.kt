@@ -13,6 +13,9 @@ data class FilterReason(val code: String, val blocking: Boolean, val detail: Str
         const val EXCLUDED_TERM = "excluded_term"
         const val DUPLICATE = "duplicate"
         const val SALARY_UNDISCLOSED = "salary_undisclosed"
+        /** Set by AI matching. The detail quotes the posting. */
+        const val MUST_HAVE_NOT_MET = "must_have_not_met"
+        const val SALARY_BELOW_EXPECTATION = "salary_below_expectation"
     }
 }
 
