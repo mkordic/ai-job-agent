@@ -1,6 +1,8 @@
 package jobs.agent.mobile
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -23,8 +25,11 @@ import io.ktor.client.HttpClient
 import io.ktor.client.plugins.HttpTimeout
 
 @Composable
-fun App(baseUrl: String) {
-    val client = remember { HttpClient { install(HttpTimeout) { requestTimeoutMillis = 8000 } } }
+fun App(baseUrl: String, google: GoogleSignInLauncher) {
+    val client = remember { HttpClient {
+        followRedirects = false
+        install(HttpTimeout) { requestTimeoutMillis = 8000 }
+    } }
     DisposableEffect(client) { onDispose { client.close() } }
     var attempt by remember { mutableIntStateOf(0) }
     var status by remember(baseUrl, attempt) { mutableStateOf<BackendStatus?>(null) }
@@ -33,10 +38,11 @@ fun App(baseUrl: String) {
     MaterialTheme {
         Surface(Modifier.fillMaxSize()) {
             Column(
-                modifier = Modifier.safeDrawingPadding().padding(24.dp),
+                modifier = Modifier.safeDrawingPadding().verticalScroll(rememberScrollState()).padding(24.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
                 Text("AI Job Agent", style = MaterialTheme.typography.headlineMedium)
+                AccountPanel(remember(baseUrl, client) { AccountApi(client, baseUrl) }, google)
                 Text(when (status) {
                     null -> "Checking backend connection…"
                     BackendStatus.Ready -> "Backend and storage are ready."

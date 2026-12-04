@@ -1,0 +1,2 @@
+GOOGLE_REVERSED_CLIENT_ID = jobs.agent.ios.unconfigured
+#include? "GoogleSignIn.local.xcconfig"

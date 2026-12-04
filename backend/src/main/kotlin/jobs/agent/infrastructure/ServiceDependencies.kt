@@ -14,6 +14,8 @@ class ServiceDependencies(
     private val redisHost: String,
     private val redisPort: Int,
 ) {
+    val accounts = PostgresAccounts(database)
+
     fun migrate() {
         Flyway.configure().dataSource(database).load().migrate()
     }

@@ -31,6 +31,7 @@ services:
       DB_HOST: postgres
       DB_PASSWORD: ${DB_PASSWORD:?Run scripts/init-local-env}
       REDIS_HOST: redis
+      GOOGLE_SERVER_CLIENT_ID: ${GOOGLE_SERVER_CLIENT_ID:-}
       JAVA_TOOL_OPTIONS: -Xmx384m
     ports: ["127.0.0.1:8080:8080"]
     depends_on:

@@ -1,8 +1,8 @@
 openapi: 3.0.3
 info:
   title: AI Job Agent
-  version: 0.1.0
-  description: Local foundation probes. Both endpoints are anonymous and contain no user data.
+  version: 0.2.0
+  description: Service probes, Google identity exchange, application sessions and the signed-in user profile.
 paths:
   /health/live:
     get:
@@ -30,8 +30,86 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Unavailable'
+  /v1/sessions/google:
+    post:
+      operationId: exchangeGoogleIdToken
+      description: Exchange a Google ID token issued for the configured server audience. Each exchange creates a new 24-hour session.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [idToken]
+              properties:
+                idToken: {type: string, minLength: 1, maxLength: 8192}
+      responses:
+        '201':
+          description: New bearer credential. Store privately and discard the Google token.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Session'}
+        '400': {$ref: '#/components/responses/InvalidInput'}
+        '401': {description: Invalid Google ID token.}
+        '413': {description: Request exceeds 16 KiB.}
+        '415': {description: JSON content type required.}
+        '503': {description: Google verification unavailable or unconfigured.}
+  /v1/sessions/current:
+    delete:
+      operationId: revokeCurrentSession
+      security: [{appSession: []}]
+      responses:
+        '204': {description: This session was revoked.}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+  /v1/me/profile:
+    get:
+      operationId: getMyProfile
+      security: [{appSession: []}]
+      responses:
+        '200': {$ref: '#/components/responses/Profile'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+    put:
+      operationId: replaceMyProfile
+      description: Replace all editable fields. Null clears a field. No user selector is accepted in the body.
+      security: [{appSession: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/Profile'}
+      responses:
+        '200': {$ref: '#/components/responses/Profile'}
+        '400': {$ref: '#/components/responses/InvalidInput'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '413': {description: Request exceeds 16 KiB.}
+        '415': {description: JSON content type required.}
 components:
+  securitySchemes:
+    appSession: {type: http, scheme: bearer, bearerFormat: opaque}
+  responses:
+    InvalidInput: {description: Malformed JSON or invalid fields.}
+    Unauthorized: {description: A valid unexpired application session is required.}
+    Profile:
+      description: Current user's self-reported profile. All fields start as null.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Profile'}
   schemas:
+    Session:
+      type: object
+      required: [accessToken, expiresAt]
+      properties:
+        accessToken: {type: string, pattern: '^[A-Za-z0-9_-]{43}$'}
+        expiresAt: {type: string, format: date-time}
+    Profile:
+      type: object
+      additionalProperties: false
+      required: [displayName, targetRole, countryCode]
+      properties:
+        displayName: {type: string, nullable: true, minLength: 1, maxLength: 80, description: Nonblank text without control characters.}
+        targetRole: {type: string, nullable: true, minLength: 1, maxLength: 120, description: Nonblank text without control characters.}
+        countryCode: {type: string, nullable: true, pattern: '^[A-Z]{2}$', description: ISO 3166-1 alpha-2 country of residence.}
     Live:
       type: object
       required: [status]

@@ -8,11 +8,15 @@
 
 /* Begin PBXBuildFile section */
 		0EDCC4C8565AD3E12128AF29 /* JobAgentApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = DBC0F5166DC0B53300D1EC4A /* JobAgentApp.swift */; };
+		898F29078C3225B134498171 /* GoogleSignIn in Frameworks */ = {isa = PBXBuildFile; productRef = D180B9078FB6802AD5797622 /* GoogleSignIn */; };
 		8BDBC37FFC71F9C5F6563750 /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 67D770272FD9804000335513 /* Foundation.framework */; };
+		AB4D1E110017F3301E0A87FC /* IOSGoogleSignIn.swift in Sources */ = {isa = PBXBuildFile; fileRef = 55702886E1DED0B5657F1700 /* IOSGoogleSignIn.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+		0AAA9F429FED8E2086CDBE42 /* GoogleSignIn.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; path = GoogleSignIn.xcconfig; sourceTree = "<group>"; };
 		4EE07DF51F2F5636775BDA05 /* JobAgent.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = JobAgent.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		55702886E1DED0B5657F1700 /* IOSGoogleSignIn.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = IOSGoogleSignIn.swift; sourceTree = "<group>"; };
 		67D770272FD9804000335513 /* Foundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Foundation.framework; path = System/Library/Frameworks/Foundation.framework; sourceTree = SDKROOT; };
 		DBC0F5166DC0B53300D1EC4A /* JobAgentApp.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = JobAgentApp.swift; sourceTree = "<group>"; };
 		E983E661253F65567354BAC8 /* Info.plist */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
@@ -24,6 +28,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				8BDBC37FFC71F9C5F6563750 /* Foundation.framework in Frameworks */,
+				898F29078C3225B134498171 /* GoogleSignIn in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -43,6 +48,7 @@
 			children = (
 				DBC0F5166DC0B53300D1EC4A /* JobAgentApp.swift */,
 				E983E661253F65567354BAC8 /* Info.plist */,
+				55702886E1DED0B5657F1700 /* IOSGoogleSignIn.swift */,
 			);
 			name = iosApp;
 			path = iosApp;
@@ -54,6 +60,7 @@
 				BD6D4D52DF2DE0F4A966CA82 /* Products */,
 				C3427527D333A85605A8B8B7 /* Frameworks */,
 				89A5CFA902DB9F9393F38E00 /* iosApp */,
+				0AAA9F429FED8E2086CDBE42 /* GoogleSignIn.xcconfig */,
 			);
 			sourceTree = "<group>";
 		};
@@ -90,6 +97,9 @@
 			dependencies = (
 			);
 			name = JobAgent;
+			packageProductDependencies = (
+				D180B9078FB6802AD5797622 /* GoogleSignIn */,
+			);
 			productName = JobAgent;
 			productReference = 4EE07DF51F2F5636775BDA05 /* JobAgent.app */;
 			productType = "com.apple.product-type.application";
@@ -113,6 +123,9 @@
 			);
 			mainGroup = 92AAE3BF94683EC2A45E4722;
 			minimizedProjectReferenceProxies = 0;
+			packageReferences = (
+				47E1E55F3523FFD6AB81BC08 /* XCRemoteSwiftPackageReference "GoogleSignIn-iOS" */,
+			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = BD6D4D52DF2DE0F4A966CA82 /* Products */;
 			projectDirPath = "";
@@ -161,6 +174,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				0EDCC4C8565AD3E12128AF29 /* JobAgentApp.swift in Sources */,
+				AB4D1E110017F3301E0A87FC /* IOSGoogleSignIn.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -223,6 +237,7 @@
 		};
 		52FCA8ED60FA98A6B96FB3F5 /* Release */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = 0AAA9F429FED8E2086CDBE42 /* GoogleSignIn.xcconfig */;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
@@ -239,6 +254,7 @@
 					"$(inherited)",
 					"-framework",
 					JobAgentKit,
+					"-ObjC",
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = jobs.agent.ios;
 				SDKROOT = iphoneos;
@@ -250,6 +266,7 @@
 		};
 		8F028A5232FFABF68A055F69 /* Debug */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = 0AAA9F429FED8E2086CDBE42 /* GoogleSignIn.xcconfig */;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
@@ -266,6 +283,7 @@
 					"$(inherited)",
 					"-framework",
 					JobAgentKit,
+					"-ObjC",
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = jobs.agent.ios;
 				SDKROOT = iphoneos;
@@ -357,6 +375,25 @@
 			defaultConfigurationName = Release;
 		};
 /* End XCConfigurationList section */
+
+/* Begin XCRemoteSwiftPackageReference section */
+		47E1E55F3523FFD6AB81BC08 /* XCRemoteSwiftPackageReference "GoogleSignIn-iOS" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/google/GoogleSignIn-iOS.git";
+			requirement = {
+				kind = exactVersion;
+				version = 9.2.0;
+			};
+		};
+/* End XCRemoteSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		D180B9078FB6802AD5797622 /* GoogleSignIn */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 47E1E55F3523FFD6AB81BC08 /* XCRemoteSwiftPackageReference "GoogleSignIn-iOS" */;
+			productName = GoogleSignIn;
+		};
+/* End XCSwiftPackageProductDependency section */
 	};
 	rootObject = CE493ED0F13291C919F96B43 /* Project object */;
 }

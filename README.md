@@ -1,6 +1,6 @@
 # AI Job Agent
 
-Private workspace for autonomous job discovery and AI-assisted matching. The foundation currently connects a shared Android/iOS status screen to a Kotlin backend backed by PostgreSQL and Redis.
+Private workspace for autonomous job discovery and AI-assisted matching. The shared mobile client supports Google sign-in, session logout and editing the signed-in user's profile. Setup and verification are in the [identity and profile guide](docs/identity-profile.md).
 
 | Directory | Entry point |
 | --- | --- |

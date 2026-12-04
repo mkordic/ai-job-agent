@@ -19,3 +19,4 @@ secrets/
 *.p12
 *.jks
 *.keystore
+GoogleSignIn.local.xcconfig

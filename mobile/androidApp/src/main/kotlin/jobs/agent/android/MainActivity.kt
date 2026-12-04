@@ -8,6 +8,7 @@ import jobs.agent.mobile.App
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent { App("http://localhost:8080") }
+        val google = AndroidGoogleSignIn(this)
+        setContent { App("http://localhost:8080", google) }
     }
 }
