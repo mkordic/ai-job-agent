@@ -1,8 +1,8 @@
 openapi: 3.0.3
 info:
   title: AI Job Agent
-  version: 0.2.0
-  description: Service probes, Google identity exchange, application sessions and the signed-in user profile.
+  version: 0.3.0
+  description: Service probes, Google identity exchange, application sessions, the signed-in user profile, search preferences, job discovery runs and the personal job inbox.
 paths:
   /health/live:
     get:
@@ -84,12 +84,81 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '413': {description: Request exceeds 16 KiB.}
         '415': {description: JSON content type required.}
+  /v1/me/search-preferences:
+    get:
+      operationId: getMySearchPreferences
+      security: [{appSession: []}]
+      responses:
+        '200': {$ref: '#/components/responses/SearchPreferences'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+    put:
+      operationId: replaceMySearchPreferences
+      description: Replace the discovery queries and exclusions. Matching is case-insensitive on whole words. Duplicate terms are rejected.
+      security: [{appSession: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SearchPreferences'}
+      responses:
+        '200': {$ref: '#/components/responses/SearchPreferences'}
+        '400': {$ref: '#/components/responses/InvalidInput'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '413': {description: Request exceeds 16 KiB.}
+        '415': {description: JSON content type required.}
+  /v1/me/discovery-runs:
+    post:
+      operationId: requestDiscoveryRun
+      description: Queue an on-demand discovery run for the signed-in user. While a run is queued or running, the same run is returned instead of a new one.
+      security: [{appSession: []}]
+      responses:
+        '202':
+          description: Queued or already active run.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DiscoveryRun'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '409': {description: Add at least one search term before requesting discovery.}
+  /v1/me/discovery-runs/latest:
+    get:
+      operationId: getLatestDiscoveryRun
+      security: [{appSession: []}]
+      responses:
+        '200':
+          description: Most recently requested run, scheduled or on demand.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DiscoveryRun'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {description: No discovery run exists for this user.}
+  /v1/me/jobs:
+    get:
+      operationId: listMyJobs
+      description: Unexpired jobs discovered for the signed-in user, newest publication first. The inbox view holds jobs without blocking reasons. The filtered view holds jobs with at least one blocking reason.
+      security: [{appSession: []}]
+      parameters:
+        - {name: view, in: query, schema: {type: string, enum: [inbox, filtered], default: inbox}}
+        - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 50, default: 20}}
+        - {name: cursor, in: query, description: Opaque value from nextCursor., schema: {type: string, maxLength: 200}}
+      responses:
+        '200':
+          description: One page of jobs.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/JobPage'}
+        '400': {$ref: '#/components/responses/InvalidInput'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
 components:
   securitySchemes:
     appSession: {type: http, scheme: bearer, bearerFormat: opaque}
   responses:
     InvalidInput: {description: Malformed JSON or invalid fields.}
     Unauthorized: {description: A valid unexpired application session is required.}
+    SearchPreferences:
+      description: Current user's discovery preferences. Both lists start empty.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/SearchPreferences'}
     Profile:
       description: Current user's self-reported profile. All fields start as null.
       content:
@@ -110,6 +179,103 @@ components:
         displayName: {type: string, nullable: true, minLength: 1, maxLength: 80, description: Nonblank text without control characters.}
         targetRole: {type: string, nullable: true, minLength: 1, maxLength: 120, description: Nonblank text without control characters.}
         countryCode: {type: string, nullable: true, pattern: '^[A-Z]{2}$', description: ISO 3166-1 alpha-2 country of residence.}
+    SearchPreferences:
+      type: object
+      additionalProperties: false
+      required: [searchTerms, excludedTerms]
+      properties:
+        searchTerms:
+          type: array
+          maxItems: 5
+          description: Each term is one source query, for example "android developer". Discovery stays idle while the list is empty.
+          items: {$ref: '#/components/schemas/Term'}
+        excludedTerms:
+          type: array
+          maxItems: 30
+          description: A whole-word match in the title, company, categories or description filters the job, for example "fintech".
+          items: {$ref: '#/components/schemas/Term'}
+    Term:
+      type: string
+      minLength: 2
+      maxLength: 60
+      description: Trimmed text with letters or digits and without control characters.
+    DiscoveryRun:
+      type: object
+      required: [status, trigger, requestedAt, finishedAt, summary]
+      properties:
+        status: {type: string, enum: [queued, running, succeeded, failed]}
+        trigger: {type: string, enum: [scheduled, on_demand]}
+        requestedAt: {type: string, format: date-time}
+        finishedAt: {type: string, format: date-time, nullable: true}
+        summary:
+          nullable: true
+          description: Present after success.
+          allOf: [{$ref: '#/components/schemas/DiscoverySummary'}]
+    DiscoverySummary:
+      type: object
+      required: [fetched, newJobs, inbox, filtered]
+      properties:
+        fetched: {type: integer, minimum: 0, description: Valid source records received during the run.}
+        newJobs: {type: integer, minimum: 0, description: Jobs that entered this user's inbox or filtered view for the first time.}
+        inbox: {type: integer, minimum: 0}
+        filtered: {type: integer, minimum: 0}
+    JobPage:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items:
+          type: array
+          items: {$ref: '#/components/schemas/JobCard'}
+        nextCursor: {type: string, nullable: true}
+    JobCard:
+      type: object
+      required: [id, title, companyName, excerpt, applicationUrl, source, employmentType, seniority, salary, locationRestrictions, publishedAt, expiresAt, reasons]
+      properties:
+        id: {type: string, format: uuid}
+        title: {type: string}
+        companyName: {type: string}
+        excerpt: {type: string, description: Plain text from the source listing.}
+        applicationUrl: {type: string, format: uri, description: HTTPS link supplied by the source. Every apply action must use it unchanged.}
+        source: {$ref: '#/components/schemas/SourceAttribution'}
+        employmentType: {type: string, nullable: true, description: Source label such as Full Time or Contractor.}
+        seniority:
+          type: array
+          items: {type: string}
+        salary:
+          nullable: true
+          description: Null when the source does not disclose compensation.
+          allOf: [{$ref: '#/components/schemas/Salary'}]
+        locationRestrictions:
+          type: array
+          description: Country names stated by the source. Empty means the source lists no geographic restriction.
+          items: {type: string}
+        publishedAt: {type: string, format: date-time, description: Source publication or last update time.}
+        expiresAt: {type: string, format: date-time, nullable: true}
+        reasons:
+          type: array
+          items: {$ref: '#/components/schemas/FilterReason'}
+    SourceAttribution:
+      type: object
+      required: [name, url]
+      properties:
+        name: {type: string, example: Himalayas}
+        url: {type: string, format: uri, description: Visible link to the source listing.}
+    Salary:
+      type: object
+      required: [min, max, currency, period, provenance]
+      properties:
+        min: {type: number, nullable: true}
+        max: {type: number, nullable: true}
+        currency: {type: string, pattern: '^[A-Z]{3}$'}
+        period: {type: string, enum: [hourly, weekly, fortnightly, monthly, annual]}
+        provenance: {type: string, enum: [listing], description: listing means the source's structured compensation fields.}
+    FilterReason:
+      type: object
+      required: [code, blocking, detail]
+      properties:
+        code: {type: string, enum: [location_not_eligible, location_unknown, excluded_term, duplicate, salary_undisclosed]}
+        blocking: {type: boolean, description: True moves the job to the filtered view.}
+        detail: {type: string}
     Live:
       type: object
       required: [status]

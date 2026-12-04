@@ -27,6 +27,7 @@ services:
   backend:
     build: ./backend
     environment:
+      APP_ROLES: api
       HTTP_HOST: 0.0.0.0
       DB_HOST: postgres
       DB_PASSWORD: ${DB_PASSWORD:?Run scripts/init-local-env}
@@ -34,6 +35,19 @@ services:
       GOOGLE_SERVER_CLIENT_ID: ${GOOGLE_SERVER_CLIENT_ID:-}
       JAVA_TOOL_OPTIONS: -Xmx384m
     ports: ["127.0.0.1:8080:8080"]
+    depends_on:
+      postgres: {condition: service_healthy}
+      redis: {condition: service_healthy}
+    networks: [default, storage]
+  worker:
+    build: ./backend
+    environment:
+      APP_ROLES: worker
+      DB_HOST: postgres
+      DB_PASSWORD: ${DB_PASSWORD:?Run scripts/init-local-env}
+      REDIS_HOST: redis
+      DISCOVERY_INTERVAL_MINUTES: ${DISCOVERY_INTERVAL_MINUTES:-60}
+      JAVA_TOOL_OPTIONS: -Xmx256m
     depends_on:
       postgres: {condition: service_healthy}
       redis: {condition: service_healthy}

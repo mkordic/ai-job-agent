@@ -4,6 +4,7 @@ import java.security.MessageDigest
 import java.security.SecureRandom
 import java.sql.PreparedStatement
 import java.util.Base64
+import java.util.UUID
 import javax.sql.DataSource
 import jobs.agent.identity.Accounts
 import jobs.agent.identity.Profile
@@ -36,6 +37,13 @@ class PostgresAccounts(private val database: DataSource) : Accounts {
                     Session(token, rows.getTimestamp("expires_at").toInstant().toString())
                 }
             }
+        }
+    }
+
+    override fun authenticate(token: String): UUID? = database.connection.use { db ->
+        db.prepareStatement("SELECT user_id FROM app_session WHERE token_digest = ? AND expires_at > now()").use {
+            it.setBytes(1, digest(token))
+            it.executeQuery().use { rows -> if (rows.next()) rows.getObject(1, UUID::class.java) else null }
         }
     }
 

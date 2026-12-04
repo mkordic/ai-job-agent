@@ -14,6 +14,8 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.9.0")
     implementation("com.nimbusds:nimbus-jose-jwt:10.11")
     implementation("org.postgresql:postgresql:42.7.14")
+    implementation("com.zaxxer:HikariCP:6.3.0")
+    implementation("org.jsoup:jsoup:1.21.2")
     implementation("org.flywaydb:flyway-core:11.15.0")
     runtimeOnly("org.flywaydb:flyway-database-postgresql:11.15.0")
     implementation("redis.clients:jedis:5.2.0")
@@ -26,10 +28,17 @@ dependencies {
     testImplementation("com.github.lansheng228:embedded-redis:7.4.1")
 }
 
+tasks.test {
+    // Opt-in check against the real public source: ./gradlew test -PliveHimalayas=true --tests '*LiveHimalayasSmokeTest'
+    systemProperty("live.himalayas", providers.gradleProperty("liveHimalayas").getOrElse("false"))
+    testLogging { showStandardStreams = providers.gradleProperty("liveHimalayas").isPresent }
+}
+
 // Exercise the actual shared HTTP client when both builds are available in the monorepo.
 if (providers.gradleProperty("withMobileContract").orNull == "true") {
     tasks.compileTestKotlin {
         source("../mobile/shared/src/commonMain/kotlin/jobs/agent/mobile/AccountApi.kt")
+        source("../mobile/shared/src/commonMain/kotlin/jobs/agent/mobile/JobsApi.kt")
         source("../integration/MobileOverHttpTest.kt")
     }
 }

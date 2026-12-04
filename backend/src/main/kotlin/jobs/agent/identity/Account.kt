@@ -1,6 +1,7 @@
 package jobs.agent.identity
 
 import java.util.Locale
+import java.util.UUID
 import kotlinx.serialization.Serializable
 
 data class VerifiedIdentity(val issuer: String, val subject: String)
@@ -28,6 +29,8 @@ private val countries = Locale.getISOCountries().toSet()
 
 interface Accounts {
     fun open(identity: VerifiedIdentity): Session
+    /** The user owning an active session, or null. */
+    fun authenticate(token: String): UUID?
     fun profile(token: String): Profile?
     fun replace(token: String, profile: Profile): Profile?
     fun revoke(token: String): Boolean
