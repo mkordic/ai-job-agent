@@ -1,0 +1,10 @@
+{
+  "enabledPlugins": {
+    "redis-development@anthropic-plugin-directory": true,
+    "docker-skills@anthropic-plugin-directory": true,
+    "backend-design@anthropic-plugin-directory": true,
+    "spec-security-review@anthropic-plugin-directory": true,
+    "kotlinsense@anthropic-plugin-directory": true,
+    "code-review-anthropics@anthropic-plugin-directory": true
+  }
+}
