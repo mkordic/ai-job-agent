@@ -94,6 +94,7 @@ Updates run `scripts/deploy` on the new commit. To roll back, check out the prev
 | Exposure | Caddy with automatic HTTPS behind explicitly approved router port forwarding, as in ADR-008. Only the API and health routes are proxied. A VPN-only setup would avoid the public listener but needs an app on every device; it remains an option. |
 | Access | An allowlist of Google addresses, required in production, that admits only addresses Google is authoritative for (Gmail or Workspace). The route has no default policy, so every caller chooses one. It enforces the single-user launch on the server independently of the Google consent screen. |
 | Images | Built on the host from the checked-out commit. No registry or CI runner is needed and nothing costs money. |
+| Repository | Public on GitHub by the owner's decision of 2026-12-09. Secrets stay in the Git-ignored `.env`, and commits carry the owner's GitHub noreply address. The workflow runs only in a private repository, so CI stays off until the runner question below is decided. |
 | Data | PostgreSQL in a Docker volume on the system disk; backups on the HDD. No partition is created, resized or formatted. |
 | Secrets | `.env` with mode 600 on the host only. `scripts/deploy` refuses other modes. The master key needs an offline copy; rotation still means users store their keys again. |
 | Interim dogfooding | `scripts/local-stack` on the development Mac, reached by the phone through `adb reverse`. It needs no Docker, installation, public listener or money, and its data is disposable. |
@@ -130,7 +131,7 @@ Not verified: discovery against Himalayas through this stack, a live Anthropic c
 1. **Laptop access.** Run `scripts/host-preflight` yourself and send the output, or give SSH access from this Mac on the LAN for read-only checks.
 2. **Exposure.** Confirm public HTTPS through router forwarding as in ADR-008, or prefer LAN-only or a VPN for the first weeks. The router must not be behind CGNAT for forwarding to work.
 3. **Hostname.** An owned domain or a free dynamic DNS name. A domain is the only item that may cost money.
-4. **Code transfer.** Private GitHub repository (needs push approval and enables CI) or a `git bundle`.
+4. **CI runners.** The repository is public. GitHub recommends self-hosted runners only for private repositories, because a pull request from a fork can run its own workflow on them. Options: standard GitHub-hosted runners, which are free for public repositories and need changes to `verify.yaml`, or making the repository private again, which permanently erases its stars and watchers and leaves existing forks and clones public. Either way the laptop pulls the code and runs `scripts/deploy` itself.
 5. **Google and Anthropic.** OAuth client IDs, your Anthropic key and the monthly limit for dogfooding.
 6. **Uptime.** While Windows runs, the service is down. Is that acceptable, or should Linux stay booted?
 7. **Off-site backup.** Backups stay on the laptop's HDD. Decide whether a copy should leave the device.

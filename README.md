@@ -61,6 +61,6 @@ The debug client permits HTTP to localhost. For iOS, open mobile/iosApp/JobAgent
 
 `compose.prod.yaml` adds Caddy with automatic HTTPS, restart policies, memory limits, log rotation and a backend health check, and requires `SIGN_IN_ALLOWLIST`, `GOOGLE_SERVER_CLIENT_ID`, `PUBLIC_HOSTNAME` and `SECRETS_MASTER_KEY`. On the host, `scripts/host-preflight` inspects the machine without changing it and `scripts/deploy` backs up, builds, starts and waits for readiness. The [deployment guide](docs/deployment.md) lists every step and which ones need the owner's approval.
 
-## Private CI
+## CI
 
-The manual GitHub Actions workflow runs only in a private repository on registered self-hosted runners. Backend runners need JDK 21, Android runners need JDK 17 and Android SDK 36, and iOS runners need Apple Silicon, JDK 17 and compatible Xcode. Registering runners and publishing this repository are separate operations.
+The manual GitHub Actions workflow runs only in a private repository on registered self-hosted runners. Backend runners need JDK 21, Android runners need JDK 17 and Android SDK 36, and iOS runners need Apple Silicon, JDK 17 and compatible Xcode. This repository is public, so the workflow does not run until the [runner question](docs/deployment.md#open-questions-and-blockers-for-the-product-owner) is decided.

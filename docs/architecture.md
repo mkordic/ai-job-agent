@@ -16,7 +16,7 @@ The product supports continuous and on-demand discovery from public, authenticat
 | 006 | Workflow-driven custom AI engine with constrained autonomy and direct provider adapters, optional LangChain4j inside an adapter. Support multiple BYOK providers with explicit financial limits. |
 | 007 | Capability-based connector registry, API-first. REST, RSS, MCP and permitted browser automation map to a canonical job model with incremental discovery and layered deduplication. |
 | 008 | Federated identity with application-owned sessions. Encrypt credentials in PostgreSQL via a secret service using a separately held master key. Deployment topology includes a reverse proxy and explicitly approved port forwarding. |
-| 009 | Docker Compose and a private monorepo with independent builds, GitHub Actions and controlled deployment. First host is the spare laptop. Keep the backend portable to cloud infrastructure. |
+| 009 | Docker Compose and a monorepo with independent builds, GitHub Actions and controlled deployment. The owner made the repository public on GitHub on 2026-12-09; which runners CI uses is [open](deployment.md#open-questions-and-blockers-for-the-product-owner). First host is the spare laptop. Keep the backend portable to cloud infrastructure. |
 
 ## Milestone boundaries
 
