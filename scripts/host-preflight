@@ -1,0 +1,92 @@
+#!/usr/bin/env bash
+# Read-only inspection of the deployment host (docs/deployment.md, step 1).
+# It changes nothing, needs no root and prints no secrets: .env is checked for names and file mode only.
+set -uo pipefail
+cd "$(dirname "$0")/.."
+
+section() { printf '\n== %s\n' "$1"; }
+have() { command -v "$1" >/dev/null 2>&1; }
+show() { printf '$ %s\n' "$*"; "$@" 2>&1 || printf '(not available, exit %s)\n' "$?"; }
+verdicts=()
+verdict() { verdicts+=("$1  $2"); }
+
+section "System"
+[[ -r /etc/os-release ]] && grep -E '^(PRETTY_NAME|VERSION_ID)=' /etc/os-release
+show uname -srm
+have lscpu && lscpu | grep -E '^(Architecture|Model name|CPU\(s\)):'
+show free -h
+have swapon && show swapon --show
+mem_kib=$(awk '/^MemTotal:/ {print $2}' /proc/meminfo 2>/dev/null || echo 0)
+(( mem_kib >= 7000000 )) && verdict OK "memory $((mem_kib / 1024)) MiB" || verdict CHECK "memory $((mem_kib / 1024)) MiB; the stack is limited to about 2.5 GiB"
+
+section "Storage (read-only listing; nothing is mounted or changed)"
+have lsblk && { lsblk -o NAME,SIZE,TYPE,FSTYPE,LABEL,MOUNTPOINTS 2>/dev/null || lsblk -o NAME,SIZE,TYPE,FSTYPE,LABEL,MOUNTPOINT; }
+show df -hT -x tmpfs -x devtmpfs -x squashfs -x overlay
+
+section "Container runtime"
+if have docker; then
+  show docker version --format 'client {{.Client.Version}} / server {{.Server.Version}}'
+  show docker compose version
+  root=$(docker info --format '{{.DockerRootDir}}' 2>/dev/null)
+  docker info --format 'storage {{.Driver}}, cgroup v{{.CgroupVersion}}, root {{.DockerRootDir}}' 2>&1
+  if [[ -n "$root" ]]; then
+    free_gib=$(df -BG --output=avail "$root" 2>/dev/null | tail -1 | tr -dc 0-9)
+    (( ${free_gib:-0} >= 20 )) && verdict OK "${free_gib} GiB free for Docker data" || verdict CHECK "only ${free_gib:-?} GiB free for Docker data; 20 GiB recommended"
+  else
+    verdict CHECK "this user cannot reach the Docker daemon (docker group or rootless Docker needed)"
+  fi
+  compose=$(docker compose version --short 2>/dev/null | tr -d v)
+  if [[ -n "$compose" ]] && [[ "$(printf '%s\n' 2.20.0 "$compose" | sort -V | head -1)" == 2.20.0 ]]; then
+    verdict OK "Docker Compose $compose"
+  else
+    verdict CHECK "Docker Compose 2.20 or newer is required (found ${compose:-none})"
+  fi
+  have systemctl && printf 'docker service: enabled=%s active=%s\n' "$(systemctl is-enabled docker 2>&1)" "$(systemctl is-active docker 2>&1)"
+else
+  verdict CHECK "Docker is not installed. Installing it is a system change that needs the owner's approval"
+fi
+
+section "Network"
+have ip && { show ip -brief address; show ip route show default; }
+if have ss; then
+  ss -Htlnu 2>/dev/null | awk '{print $1, $5}' | sort -u
+  if ss -Htln 2>/dev/null | awk '{print $4}' | grep -Eq '[:.](80|443)$'; then
+    caddy=$(docker ps -q --filter label=com.docker.compose.project=ai-job-agent --filter label=com.docker.compose.service=caddy 2>/dev/null)
+    if [[ -n "$caddy" ]]; then
+      verdict OK "ports 80 and 443 are held by this deployment's Caddy"
+    else
+      verdict CHECK "port 80 or 443 is already in use on this host"
+    fi
+  else
+    verdict OK "ports 80 and 443 are free"
+  fi
+fi
+have ufw && show ufw status
+have firewall-cmd && show firewall-cmd --state
+
+section "Always-on operation"
+grep -hE '^\s*(HandleLidSwitch|HandleLidSwitchExternalPower|IdleAction)' /etc/systemd/logind.conf /etc/systemd/logind.conf.d/*.conf 2>/dev/null \
+  || echo "logind: lid and idle settings are at their defaults (the lid suspends the laptop)"
+have systemctl && printf 'sleep targets: suspend=%s hibernate=%s\n' "$(systemctl is-enabled suspend.target 2>&1)" "$(systemctl is-enabled hibernate.target 2>&1)"
+have timedatectl && timedatectl show -p Timezone -p NTPSynchronized 2>&1
+for supply in /sys/class/power_supply/*; do
+  [[ -r "$supply/type" ]] && printf 'power %s: %s %s%%\n' "$(basename "$supply")" "$(cat "$supply/status" 2>/dev/null || cat "$supply/online" 2>/dev/null)" "$(cat "$supply/capacity" 2>/dev/null)"
+done
+[[ -r /etc/default/grub ]] && grep -E '^GRUB_(DEFAULT|TIMEOUT|SAVEDEFAULT)=' /etc/default/grub
+
+section "Repository"
+if have git && git rev-parse --git-dir >/dev/null 2>&1; then
+  printf 'commit %s, %s changed files\n' "$(git rev-parse --short HEAD)" "$(git status --porcelain | wc -l | tr -d ' ')"
+fi
+if [[ -f .env ]]; then
+  mode=$(stat -c %a .env 2>/dev/null || stat -f %Lp .env)
+  [[ "$mode" == 600 ]] && verdict OK ".env has mode 600" || verdict CHECK ".env has mode $mode; it must be 600"
+  for name in POSTGRES_ADMIN_PASSWORD DB_PASSWORD SECRETS_MASTER_KEY GOOGLE_SERVER_CLIENT_ID PUBLIC_HOSTNAME SIGN_IN_ALLOWLIST; do
+    grep -Eq "^[[:space:]]*(export[[:space:]]+)?$name=.+" .env && verdict OK "$name is set" || verdict CHECK "$name is missing in .env"
+  done
+else
+  verdict CHECK ".env is missing; run scripts/init-local-env and add the production values from .env.example"
+fi
+
+section "Summary"
+printf '%s\n' "${verdicts[@]}"

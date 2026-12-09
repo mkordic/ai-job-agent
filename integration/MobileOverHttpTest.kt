@@ -19,6 +19,7 @@ import jobs.agent.discovery.InboxService
 import jobs.agent.discovery.discoveryRoutes
 import jobs.agent.http.apiV1
 import jobs.agent.identity.GoogleFixture
+import jobs.agent.identity.SignInPolicy
 import jobs.agent.identity.identityRoutes
 import jobs.agent.infrastructure.PostgresAccounts
 import jobs.agent.infrastructure.PostgresApiKeyVault
@@ -81,7 +82,7 @@ class MobileOverHttpTest {
                 ), "loopback-worker")
                 val server = embeddedServer(CIO, host = "127.0.0.1", port = 0) {
                     apiV1 {
-                        identityRoutes(google.verifier, accounts)
+                        identityRoutes(google.verifier, accounts, SignInPolicy.Open)
                         discoveryRoutes(accounts, store, inbox, DiscoveryRuns(queue, store))
                         matchingRoutes(accounts, matchingStore, AiAccounts(matchingStore, vault, matchingStore), matchingRuns)
                     }

@@ -1,0 +1,37 @@
+# Public entry point of the self-hosted deployment (ADR-008). Only the API and the health probes are served.
+# Automatic HTTPS needs PUBLIC_HOSTNAME to resolve to this host and ports 80 and 443 to reach it,
+# which requires the explicitly approved router port forwarding described in docs/deployment.md.
+{
+	# No runtime configuration API. Configuration changes take effect when the container restarts.
+	admin off
+}
+
+{$PUBLIC_HOSTNAME} {
+	encode zstd gzip
+
+	# The API accepts small JSON bodies only. Larger requests never reach the backend.
+	request_body {
+		max_size 64KB
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "no-referrer"
+		-Server
+	}
+
+	@api path /v1/* /health/live /health/ready
+	handle @api {
+		reverse_proxy backend:8080
+	}
+	handle {
+		respond 404
+	}
+
+	# Caddy redacts Authorization and Cookie headers in access logs. Docker rotates the log files.
+	log {
+		output stdout
+		format json
+	}
+}

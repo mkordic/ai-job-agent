@@ -1,3 +1,5 @@
+import java.util.concurrent.Callable
+
 plugins {
     kotlin("jvm") version "2.2.20"
     kotlin("plugin.serialization") version "2.2.20"
@@ -8,6 +10,22 @@ kotlin { jvmToolchain(21) }
 application { mainClass.set("jobs.agent.MainKt") }
 
 val ktor = "3.3.3"
+val postgresBinaries = "17.12.0"
+val embeddedRedis = "7.4.1"
+// The PostgreSQL and Redis builds that the tests use, unpacked for scripts/local-stack. Nothing is installed system-wide.
+val localStack: Configuration by configurations.creating { isTransitive = false }
+dependencies {
+    localStack("io.zonky.test.postgres:embedded-postgres-binaries-darwin-arm64v8:$postgresBinaries")
+    localStack("com.github.lansheng228:embedded-redis:$embeddedRedis")
+}
+tasks.register<Sync>("localStackBinaries") {
+    description = "Unpacks the macOS arm64 PostgreSQL and Redis binaries that scripts/local-stack runs."
+    from(Callable { localStack.map { zipTree(it) } }) {
+        include("postgres-darwin-arm_64.txz", "redis-server-*-darwin-arm64", "redis-cli-*-darwin-arm64")
+    }
+    into(layout.buildDirectory.dir("local-stack"))
+}
+
 dependencies {
     implementation("io.ktor:ktor-server-cio:$ktor")
     implementation("io.ktor:ktor-server-body-limit:$ktor")
@@ -25,9 +43,9 @@ dependencies {
     testImplementation(kotlin("test-junit"))
     testImplementation("io.ktor:ktor-server-test-host:$ktor")
     testImplementation("io.zonky.test:embedded-postgres:2.2.3")
-    testRuntimeOnly(enforcedPlatform("io.zonky.test.postgres:embedded-postgres-binaries-bom:17.12.0"))
+    testRuntimeOnly(enforcedPlatform("io.zonky.test.postgres:embedded-postgres-binaries-bom:$postgresBinaries"))
     testRuntimeOnly("io.zonky.test.postgres:embedded-postgres-binaries-darwin-arm64v8")
-    testImplementation("com.github.lansheng228:embedded-redis:7.4.1")
+    testImplementation("com.github.lansheng228:embedded-redis:$embeddedRedis")
 }
 
 tasks.test {

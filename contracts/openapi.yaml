@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: AI Job Agent
-  version: 0.4.0
+  version: 0.5.0
   description: Service probes, Google identity exchange, application sessions, the signed-in user profile, search preferences, job discovery runs, the personal job inbox, AI matching settings with a bring-your-own-key budget, and AI matching runs.
 paths:
   /health/live:
@@ -52,6 +52,7 @@ paths:
               schema: {$ref: '#/components/schemas/Session'}
         '400': {$ref: '#/components/responses/InvalidInput'}
         '401': {description: Invalid Google ID token.}
+        '403': {description: The Google account is valid but not invited to this deployment. No account is created.}
         '413': {description: Request exceeds 16 KiB.}
         '415': {description: JSON content type required.}
         '503': {description: Google verification unavailable or unconfigured.}

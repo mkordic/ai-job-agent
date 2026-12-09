@@ -4,7 +4,30 @@ import java.util.Locale
 import java.util.UUID
 import kotlinx.serialization.Serializable
 
-data class VerifiedIdentity(val issuer: String, val subject: String)
+/** [email] is present only when the provider is authoritative for the address and has verified it. It is never stored. */
+data class VerifiedIdentity(val issuer: String, val subject: String, val email: String? = null)
+
+/** Decides which verified identities may open a session. A single-user launch admits only invited accounts. */
+fun interface SignInPolicy {
+    fun admits(identity: VerifiedIdentity): Boolean
+
+    companion object {
+        /** Every verified identity. For development and tests; production Compose requires an allowlist. */
+        val Open = SignInPolicy { true }
+
+        /** Admits identities whose verified email is in [emails], compared case-insensitively. */
+        fun invited(emails: Collection<String>): SignInPolicy {
+            val invited = emails.map { it.trim().lowercase() }.filter { it.isNotEmpty() }.toSet()
+            require(invited.isNotEmpty() && invited.all { it.length <= 320 && it.indexOf('@') in 1 until it.length - 1 }) {
+                "SIGN_IN_ALLOWLIST must list email addresses separated by commas"
+            }
+            return SignInPolicy { identity -> identity.email?.lowercase() in invited }
+        }
+
+        /** Parses SIGN_IN_ALLOWLIST. Blank means [Open]. */
+        fun fromSetting(value: String?): SignInPolicy = value?.takeIf { it.isNotBlank() }?.let { invited(it.split(',')) } ?: Open
+    }
+}
 
 fun interface IdentityVerifier {
     /** Returns null for invalid credentials. Provider failures are reported separately. */

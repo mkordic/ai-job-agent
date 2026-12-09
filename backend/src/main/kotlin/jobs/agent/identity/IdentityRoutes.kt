@@ -12,13 +12,18 @@ import jobs.agent.http.unauthorized
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
+import org.slf4j.LoggerFactory
 
 @Serializable
 private class ExchangeRequest(val idToken: String)
 
-fun Application.identityRoutes(verifier: IdentityVerifier, accounts: Accounts) = apiV1 { identityRoutes(verifier, accounts) }
+private val log = LoggerFactory.getLogger("jobs.agent.identity.IdentityRoutes")
 
-fun Route.identityRoutes(verifier: IdentityVerifier, accounts: Accounts) {
+// The policy has no default, so every caller decides explicitly who may sign in.
+fun Application.identityRoutes(verifier: IdentityVerifier, accounts: Accounts, policy: SignInPolicy) =
+    apiV1 { identityRoutes(verifier, accounts, policy) }
+
+fun Route.identityRoutes(verifier: IdentityVerifier, accounts: Accounts, policy: SignInPolicy) {
     post("/sessions/google") {
         call.response.header(HttpHeaders.CacheControl, "no-store")
         val request = call.readJson<ExchangeRequest>() ?: return@post
@@ -30,6 +35,11 @@ fun Route.identityRoutes(verifier: IdentityVerifier, accounts: Accounts) {
         } catch (_: VerificationUnavailable) {
             return@post call.respond(HttpStatusCode.ServiceUnavailable)
         } ?: return@post call.respond(HttpStatusCode.Unauthorized)
+        if (!policy.admits(identity)) {
+            // The address stays out of the log. The account is neither created nor touched.
+            log.atWarn().log("Sign-in refused for a Google account outside SIGN_IN_ALLOWLIST")
+            return@post call.respond(HttpStatusCode.Forbidden)
+        }
         val session = withContext(Dispatchers.IO) { accounts.open(identity) }
         call.sendJson(session, HttpStatusCode.Created)
     }

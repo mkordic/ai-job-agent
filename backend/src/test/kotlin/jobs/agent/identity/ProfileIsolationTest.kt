@@ -23,7 +23,7 @@ class ProfileIsolationTest {
             val db = pg.postgresDatabase
             Flyway.configure().dataSource(db).load().migrate()
             testApplication {
-                application { identityRoutes(google.verifier, PostgresAccounts(db)) }
+                application { identityRoutes(google.verifier, PostgresAccounts(db), SignInPolicy.Open) }
                 val a = client.signIn(google.token("user-a"))
                 val b = client.signIn(google.token("user-b"))
                 val empty = Profile(null, null, null)
@@ -82,7 +82,7 @@ class ProfileIsolationTest {
         EmbeddedPostgres.builder().setServerConfig("listen_addresses", "127.0.0.1").start().use { pg ->
             Flyway.configure().dataSource(pg.postgresDatabase).load().migrate()
             testApplication {
-                application { identityRoutes(google.verifier, PostgresAccounts(pg.postgresDatabase)) }
+                application { identityRoutes(google.verifier, PostgresAccounts(pg.postgresDatabase), SignInPolicy.Open) }
                 assertEquals(HttpStatusCode.Unauthorized, client.get(path).status)
                 val rejected = client.post("/v1/sessions/google") {
                     contentType(ContentType.Application.Json)

@@ -1,5 +1,6 @@
 package jobs.agent.mobile
 
+import io.ktor.http.HttpStatusCode
 import kotlin.math.abs
 import kotlin.math.roundToLong
 
@@ -150,6 +151,12 @@ internal fun notReadyMessage(code: String): String = when (code) {
     "key_rejected" -> "Anthropic rejected your API key. Store a new key in the Matching tab."
     "key_unreadable" -> "Your stored key can no longer be read. Store it again in the Matching tab."
     else -> "AI ranking cannot start yet ($code)."
+}
+
+internal fun signInFailureMessage(status: HttpStatusCode): String = when (status) {
+    HttpStatusCode.Unauthorized -> "Google credential was rejected."
+    HttpStatusCode.Forbidden -> "This Google account is not invited to this server. Ask its owner to add your address."
+    else -> "Sign-in is unavailable. Check the backend configuration and try again."
 }
 
 /** Why the latest ranking failed, or null when it did not fail. */

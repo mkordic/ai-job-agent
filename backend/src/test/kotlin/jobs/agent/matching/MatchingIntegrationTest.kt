@@ -35,6 +35,7 @@ import jobs.agent.discovery.discoveryRoutes
 import jobs.agent.http.apiV1
 import jobs.agent.identity.GoogleFixture
 import jobs.agent.identity.Session
+import jobs.agent.identity.SignInPolicy
 import jobs.agent.identity.identityRoutes
 import jobs.agent.infrastructure.PostgresAccounts
 import jobs.agent.infrastructure.PostgresApiKeyVault
@@ -107,7 +108,7 @@ class MatchingIntegrationTest {
         testApplication {
             application {
                 apiV1 {
-                    identityRoutes(google.verifier, accounts)
+                    identityRoutes(google.verifier, accounts, SignInPolicy.Open)
                     discoveryRoutes(accounts, store, inbox, DiscoveryRuns(queue, store))
                     matchingRoutes(accounts, matching, AiAccounts(matching, vault, matching, clock), runs)
                 }

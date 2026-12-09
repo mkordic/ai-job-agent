@@ -50,8 +50,7 @@ internal fun AccountPanel(
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: AccountRequestFailed) {
-                        notice = if (e.status == HttpStatusCode.Unauthorized) "Google credential was rejected."
-                            else "Sign-in is unavailable. Check the backend configuration and try again."
+                        notice = signInFailureMessage(e.status)
                     } catch (_: Exception) {
                         notice = "Could not sign in. Please try again."
                     } finally {

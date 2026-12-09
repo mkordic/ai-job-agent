@@ -9,6 +9,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val google = AndroidGoogleSignIn(this)
-        setContent { App("http://localhost:8080", google) }
+        val api = getString(R.string.api_base_url)
+        setContent { App(api, google) }
     }
 }

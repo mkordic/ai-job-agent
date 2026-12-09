@@ -72,6 +72,15 @@ class JobFormattingTest {
     }
 
     @Test
+    fun signInFailuresNameTheCause() {
+        assertEquals("Google credential was rejected.", signInFailureMessage(io.ktor.http.HttpStatusCode.Unauthorized))
+        assertEquals("This Google account is not invited to this server. Ask its owner to add your address.",
+            signInFailureMessage(io.ktor.http.HttpStatusCode.Forbidden))
+        assertEquals("Sign-in is unavailable. Check the backend configuration and try again.",
+            signInFailureMessage(io.ktor.http.HttpStatusCode.ServiceUnavailable))
+    }
+
+    @Test
     fun failedRunsExplainWhy() {
         fun failed(code: String?) = runFailureMessage(MatchingRun("failed", "on_demand", "2026-12-04T10:00:00Z", "2026-12-04T10:01:00Z", failure = code))
         assertEquals("Anthropic rejected your API key. Store a new key in the Matching tab.", failed("key_rejected"))

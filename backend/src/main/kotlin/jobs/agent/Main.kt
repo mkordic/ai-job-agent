@@ -18,6 +18,7 @@ import jobs.agent.discovery.discoveryRoutes
 import jobs.agent.health.healthRoutes
 import jobs.agent.http.apiV1
 import jobs.agent.identity.GoogleIdentityVerifier
+import jobs.agent.identity.SignInPolicy
 import jobs.agent.identity.identityRoutes
 import jobs.agent.infrastructure.ServiceDependencies
 import jobs.agent.matching.MatchingRuns
@@ -46,6 +47,10 @@ fun main() {
         "DISCOVERY_INTERVAL_MINUTES must be a whole number of minutes from 15 to 10080"
     })
 
+    val signIn = SignInPolicy.fromSetting(System.getenv("SIGN_IN_ALLOWLIST"))
+    if (signIn === SignInPolicy.Open && "api" in roles) {
+        log.atWarn().log("SIGN_IN_ALLOWLIST is unset. Every Google account can create an account on this server.")
+    }
     val services = ServiceDependencies.fromEnvironment()
     services.migrate()
     val store = services.discovery
@@ -114,7 +119,7 @@ fun main() {
         ) {
             healthRoutes(services::isReady)
             apiV1 {
-                identityRoutes(GoogleIdentityVerifier.configured(), services.accounts)
+                identityRoutes(GoogleIdentityVerifier.configured(), services.accounts, signIn)
                 discoveryRoutes(services.accounts, store, inbox, runs)
                 matchingRoutes(services.accounts, matchingStore, AiAccounts(matchingStore, services.apiKeys, matchingStore), matchingRuns)
             }

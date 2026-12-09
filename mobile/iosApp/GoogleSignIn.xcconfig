@@ -1,2 +1,6 @@
+// Development defaults. Override any of these in the Git-ignored GoogleSignIn.local.xcconfig.
+// The backend address is split because xcconfig treats "//" as the start of a comment.
+JOB_AGENT_API_SCHEME = http
+JOB_AGENT_API_HOST = localhost:8080
 GOOGLE_REVERSED_CLIENT_ID = jobs.agent.ios.unconfigured
 #include? "GoogleSignIn.local.xcconfig"

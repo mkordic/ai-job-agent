@@ -15,7 +15,9 @@ struct JobAgentApp: App {
 private struct SharedScreen: UIViewControllerRepresentable {
     func makeUIViewController(context: Context) -> UIViewController {
         let google = IOSGoogleSignIn()
-        let controller = MainViewControllerKt.MainViewController(google: google)
+        // Filled from JOB_AGENT_API_SCHEME and JOB_AGENT_API_HOST in the build settings.
+        let api = Bundle.main.object(forInfoDictionaryKey: "JobAgentAPIURL") as? String ?? "http://localhost:8080"
+        let controller = MainViewControllerKt.MainViewController(google: google, baseUrl: api)
         google.presenter = controller
         return controller
     }

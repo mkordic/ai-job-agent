@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# Writes a logical backup of the job_agent database in pg_dump custom format and prints its path.
+# BACKUP_DIR selects the target directory; put it on a different disk than Docker's data (docs/deployment.md).
+# It is read from the environment or, when unset there, from .env, so cron jobs and the other scripts agree.
+# --keep N deletes all but the newest N backups in BACKUP_DIR after a successful backup. Without it nothing is deleted.
+# The dump contains user data and encrypted API keys, so files are owner-only. It never contains SECRETS_MASTER_KEY.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+keep=""
+while (( $# )); do
+  case "$1" in
+    --keep) keep=${2:?--keep needs a number}; shift 2 ;;
+    *) echo "Usage: scripts/backup-db [--keep N]" >&2; exit 2 ;;
+  esac
+done
+[[ -z "$keep" || "$keep" =~ ^[1-9][0-9]*$ ]] || { echo "--keep needs a positive number" >&2; exit 2; }
+
+if [[ -z "${BACKUP_DIR:-}" && -f .env ]]; then
+  BACKUP_DIR=$(sed -nE 's/^[[:space:]]*(export[[:space:]]+)?BACKUP_DIR=//p' .env | tail -n 1 | tr -d '\r')
+  quoted='^"(.*)"$|^'"'"'(.*)'"'"'$'
+  [[ "$BACKUP_DIR" =~ $quoted ]] && BACKUP_DIR=${BASH_REMATCH[1]}${BASH_REMATCH[2]}
+fi
+dir=${BACKUP_DIR:-.local/backups}
+umask 077
+mkdir -p "$dir"
+file="$dir/job_agent-$(date -u +%Y%m%dT%H%M%SZ).dump"
+trap 'rm -f "$file.partial"' EXIT
+docker compose -f compose.yaml exec -T postgres pg_dump -U postgres -d job_agent --format=custom --compress=6 > "$file.partial"
+# A custom-format dump starts with PGDMP. Anything else is an error message, not a backup.
+[[ "$(head -c 5 "$file.partial")" == PGDMP ]] || { echo "pg_dump did not produce a backup" >&2; exit 1; }
+mv "$file.partial" "$file"
+echo "Backup written: $file ($(du -h "$file" | cut -f1))"
+
+if [[ -n "$keep" ]]; then
+  ls -1t "$dir"/job_agent-*.dump | tail -n +"$((keep + 1))" | while read -r old; do
+    rm -f -- "$old"
+    echo "Removed old backup: $old"
+  done
+fi

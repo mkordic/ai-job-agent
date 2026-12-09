@@ -1,0 +1,57 @@
+# Production overlay for the self-hosted laptop (ADR-008, ADR-009). Use it together with compose.yaml:
+#   docker compose -f compose.yaml -f compose.prod.yaml up -d
+# scripts/deploy runs this with a backup and a readiness check. See docs/deployment.md.
+x-restart: &restart
+  restart: unless-stopped
+  logging:
+    driver: json-file
+    options: {max-size: 10m, max-file: "5"}
+
+services:
+  caddy:
+    image: caddy:2.10-alpine
+    <<: *restart
+    environment:
+      PUBLIC_HOSTNAME: ${PUBLIC_HOSTNAME:?Set PUBLIC_HOSTNAME in .env}
+    ports:
+      - "${PROXY_BIND_ADDRESS:-0.0.0.0}:80:80"
+      - "${PROXY_BIND_ADDRESS:-0.0.0.0}:443:443"
+      - "${PROXY_BIND_ADDRESS:-0.0.0.0}:443:443/udp"
+    volumes:
+      - ./infra/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      backend: {condition: service_healthy}
+    mem_limit: 128m
+    networks: [default]
+  postgres:
+    <<: *restart
+    mem_limit: 1g
+  redis:
+    <<: *restart
+    mem_limit: 160m
+  backend:
+    <<: *restart
+    environment:
+      GOOGLE_SERVER_CLIENT_ID: ${GOOGLE_SERVER_CLIENT_ID:?Set GOOGLE_SERVER_CLIENT_ID in .env}
+      SECRETS_MASTER_KEY: ${SECRETS_MASTER_KEY:?Run scripts/init-local-env}
+      # Single-user launch: only these verified Google addresses can create a session.
+      SIGN_IN_ALLOWLIST: ${SIGN_IN_ALLOWLIST:?Set SIGN_IN_ALLOWLIST in .env}
+    # The JRE image has bash but no HTTP client, so the probe speaks HTTP/1.0 over /dev/tcp.
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8080 && printf 'GET /health/ready HTTP/1.0\\r\\n\\r\\n' >&3 && head -n1 <&3 | grep -q ' 200 '"]
+      interval: 15s
+      timeout: 5s
+      retries: 4
+      start_period: 60s
+    mem_limit: 640m
+  worker:
+    <<: *restart
+    environment:
+      SECRETS_MASTER_KEY: ${SECRETS_MASTER_KEY:?Run scripts/init-local-env}
+    mem_limit: 512m
+
+volumes:
+  caddy_data:
+  caddy_config:

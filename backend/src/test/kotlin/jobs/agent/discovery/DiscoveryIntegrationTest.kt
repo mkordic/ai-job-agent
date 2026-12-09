@@ -15,6 +15,7 @@ import jobs.agent.http.apiV1
 import jobs.agent.identity.GoogleFixture
 import jobs.agent.identity.Profile
 import jobs.agent.identity.Session
+import jobs.agent.identity.SignInPolicy
 import jobs.agent.identity.identityRoutes
 import jobs.agent.infrastructure.PostgresAccounts
 import jobs.agent.infrastructure.PostgresDiscoveryStore
@@ -63,7 +64,7 @@ class DiscoveryIntegrationTest {
                 testApplication {
                     application {
                         apiV1 {
-                            identityRoutes(google.verifier, accounts)
+                            identityRoutes(google.verifier, accounts, SignInPolicy.Open)
                             discoveryRoutes(accounts, store, inbox, DiscoveryRuns(queue, store))
                         }
                     }

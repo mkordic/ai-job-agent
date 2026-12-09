@@ -1,0 +1,216 @@
+#!/usr/bin/env bash
+# Runs the API and worker on this Mac against a persistent PostgreSQL and Redis kept in .local/dogfood, without
+# Docker or a system-wide installation: the binaries are the test builds that Gradle already resolves. Every
+# listener binds to 127.0.0.1. A phone on adb, over USB or wireless debugging, reaches the API through adb reverse.
+# Linux hosts use Docker Compose instead (README.md, docs/deployment.md).
+#
+#   scripts/local-stack [up]   Start PostgreSQL and Redis, then the API and worker in the foreground.
+#                              Ctrl+C stops all three. The data stays.
+#   scripts/local-stack phone  Install the debug app with GOOGLE_SERVER_CLIENT_ID from .env, forward the phone's
+#                              localhost:8080 to this Mac and open the app. Rerun after reconnecting the phone.
+#   scripts/local-stack status Show what is running.
+#   scripts/local-stack down   Stop PostgreSQL and Redis left running by an interrupted session.
+#
+# Nothing here deletes the database in .local/dogfood/postgres. Written for the bash 3.2 that macOS ships.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+readonly db_port=55432 redis_port=56379 api_port=8080
+readonly home=.local/dogfood
+readonly pgdata=$home/postgres runtime=$home/runtime logs=$home/logs run=$home/run
+readonly pg=$runtime/postgres/bin
+readonly binaries=backend/build/local-stack
+backend=
+
+die() { echo "local-stack: $*" >&2; exit 1; }
+
+# NAME from the environment, or else from .env, which is read and never executed.
+setting() {
+  local value=${!1:-}
+  if [[ -z "$value" && -f .env ]]; then
+    value=$(sed -nE "s/^[[:space:]]*(export[[:space:]]+)?$1=//p" .env | tail -n 1 | tr -d '\r')
+    local quoted='^"(.*)"$|^'"'"'(.*)'"'"'$'
+    if [[ "$value" =~ $quoted ]]; then value=${BASH_REMATCH[1]}${BASH_REMATCH[2]}; fi
+  fi
+  printf '%s' "$value"
+}
+
+require_mac() {
+  [[ "$(uname -s)-$(uname -m)" == Darwin-arm64 ]] || die "runs on macOS arm64. On Linux, use Docker Compose as described in README.md."
+}
+
+java21() {
+  if [[ -n "${JAVA_HOME:-}" ]] && grep -qE '^JAVA_VERSION="(2[1-9]|[3-9][0-9])' "$JAVA_HOME/release" 2>/dev/null; then
+    printf '%s' "$JAVA_HOME"
+  else
+    /usr/libexec/java_home -v 21+ 2>/dev/null || die "needs a JDK 21 or newer. Install one or set JAVA_HOME."
+  fi
+}
+
+in_use() { lsof -nP -iTCP:"$1" -sTCP:LISTEN > /dev/null 2>&1; }
+db_running() { [[ -x "$pg/pg_ctl" && -f "$pgdata/PG_VERSION" ]] && "$pg/pg_ctl" -D "$pgdata" status > /dev/null 2>&1; }
+redis_running() { [[ -x "$runtime/redis-cli" && "$("$runtime/redis-cli" -h 127.0.0.1 -p "$redis_port" ping 2>/dev/null)" == PONG ]]; }
+
+build() {
+  echo "Building the backend and unpacking PostgreSQL and Redis"
+  backend/gradlew -p backend --quiet installDist localStackBinaries
+  mkdir -p "$runtime"
+  local archive=$binaries/postgres-darwin-arm_64.txz stamp
+  stamp=$(cksum < "$archive")
+  if [[ "$(cat "$runtime/postgres.stamp" 2>/dev/null)" != "$stamp" ]]; then
+    rm -rf -- "$runtime/postgres"
+    mkdir -p "$runtime/postgres"
+    tar -xJf "$archive" -C "$runtime/postgres"
+    printf '%s' "$stamp" > "$runtime/postgres.stamp"
+  fi
+  cp "$binaries"/redis-server-*-darwin-arm64 "$runtime/redis-server"
+  cp "$binaries"/redis-cli-*-darwin-arm64 "$runtime/redis-cli"
+}
+
+# The roles and grants match infra/postgres/10-application-role.sql in the Compose stack.
+init_db() {
+  [[ -f "$pgdata/PG_VERSION" ]] && return 0
+  local admin app fresh=$home/postgres.init q="'"
+  admin=$(setting POSTGRES_ADMIN_PASSWORD)
+  app=$(setting DB_PASSWORD)
+  echo "Creating the database in $pgdata"
+  # Moved into place only when complete, so a leftover from an interrupted first setup never holds data.
+  rm -rf -- "$fresh"
+  "$pg/initdb" -D "$fresh" -U postgres --auth=scram-sha-256 --pwfile=<(printf '%s\n' "$admin") \
+    -E UTF8 --locale=C --locale-provider=builtin --builtin-locale=C.UTF-8 > "$logs/initdb.log" 2>&1 \
+    || die "initdb failed; see $logs/initdb.log"
+  cat >> "$fresh/postgresql.conf" <<EOF
+
+# scripts/local-stack: TCP on loopback only, no Unix socket.
+listen_addresses = '127.0.0.1'
+port = $db_port
+unix_socket_directories = ''
+EOF
+  # Single-user mode needs no listener. Statements are kept out of the log because one carries a password.
+  {
+    printf 'CREATE ROLE job_agent LOGIN PASSWORD %s;\n' "$q${app//$q/$q$q}$q"
+    printf 'CREATE DATABASE job_agent;\nGRANT CONNECT ON DATABASE job_agent TO job_agent;\n'
+  } | "$pg/postgres" --single -c log_min_error_statement=panic -D "$fresh" postgres > "$logs/setup.log" 2>&1
+  printf 'GRANT USAGE, CREATE ON SCHEMA public TO job_agent;\n' \
+    | "$pg/postgres" --single -c log_min_error_statement=panic -D "$fresh" job_agent >> "$logs/setup.log" 2>&1
+  ! grep -qE '(ERROR|FATAL|PANIC): ' "$logs/setup.log" || die "database setup failed; see $logs/setup.log"
+  mv "$fresh" "$pgdata"
+}
+
+start_db() {
+  if db_running; then echo "PostgreSQL is already running"; return 0; fi
+  local cluster binary
+  cluster=$(cat "$pgdata/PG_VERSION")
+  binary=$("$pg/postgres" --version | sed -E 's/.*PostgreSQL\) ([0-9]+).*/\1/')
+  [[ "$cluster" == "$binary" ]] || die "$pgdata belongs to PostgreSQL $cluster, but the bundled server is $binary. Upgrade the data first."
+  ! in_use "$db_port" || die "port $db_port is used by another program."
+  "$pg/pg_ctl" -D "$pgdata" -l "$logs/postgres.log" -w -t 60 start > /dev/null || die "PostgreSQL did not start; see $logs/postgres.log"
+}
+
+# A cache only, like the Compose service: no persistence and a memory cap.
+start_redis() {
+  if redis_running; then echo "Redis is already running"; return 0; fi
+  ! in_use "$redis_port" || die "port $redis_port is used by another program."
+  "$runtime/redis-server" --bind 127.0.0.1 --port "$redis_port" --save "" --appendonly no \
+    --maxmemory 96mb --maxmemory-policy allkeys-lru --daemonize yes \
+    --pidfile "$PWD/$run/redis.pid" --logfile "$PWD/$logs/redis.log" --dir "$PWD/$run" > /dev/null
+  local attempt
+  for attempt in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+    redis_running && return 0
+    sleep 0.25
+  done
+  die "Redis did not start; see $logs/redis.log"
+}
+
+stop_storage() {
+  if redis_running; then
+    "$runtime/redis-cli" -h 127.0.0.1 -p "$redis_port" shutdown nosave > /dev/null 2>&1 || true
+    echo "Stopped Redis"
+  fi
+  if db_running; then
+    if "$pg/pg_ctl" -D "$pgdata" -m fast -w stop > /dev/null; then echo "Stopped PostgreSQL"; else echo "PostgreSQL did not stop; see $logs/postgres.log" >&2; fi
+  fi
+}
+
+shutdown() {
+  local status=$?
+  if [[ -n "$backend" ]] && kill -0 "$backend" 2> /dev/null; then
+    echo "Stopping the API and worker"
+    kill -TERM "$backend" 2> /dev/null || true
+    wait "$backend" 2> /dev/null || true
+  fi
+  stop_storage
+  exit "$status"
+}
+
+up() {
+  require_mac
+  JAVA_HOME=$(java21)
+  export JAVA_HOME
+  local admin app master client
+  admin=$(setting POSTGRES_ADMIN_PASSWORD)
+  app=$(setting DB_PASSWORD)
+  master=$(setting SECRETS_MASTER_KEY)
+  client=$(setting GOOGLE_SERVER_CLIENT_ID)
+  [[ -n "$admin" && -n "$app" && -n "$master" ]] \
+    || die "POSTGRES_ADMIN_PASSWORD, DB_PASSWORD and SECRETS_MASTER_KEY are required. Run scripts/init-local-env; it adds missing values and keeps existing ones."
+  [[ -n "$client" ]] || echo "GOOGLE_SERVER_CLIENT_ID is not set in .env. The API starts, but sign-in fails until you add the web client ID." >&2
+  ! in_use "$api_port" || die "port $api_port is in use. Is another backend running?"
+
+  build
+  umask 077
+  mkdir -p "$logs" "$run"
+  trap shutdown EXIT
+  trap 'exit 129' HUP
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  init_db
+  start_db
+  start_redis
+
+  echo "Starting the API and worker on http://127.0.0.1:$api_port. Data: $pgdata. Ctrl+C stops the stack."
+  echo "Connect the phone from another terminal with: scripts/local-stack phone"
+  APP_ROLES=api,worker HTTP_HOST=127.0.0.1 HTTP_PORT=$api_port \
+    DB_HOST=127.0.0.1 DB_PORT=$db_port DB_PASSWORD=$app REDIS_HOST=127.0.0.1 REDIS_PORT=$redis_port \
+    GOOGLE_SERVER_CLIENT_ID=$client SECRETS_MASTER_KEY=$master SIGN_IN_ALLOWLIST="$(setting SIGN_IN_ALLOWLIST)" \
+    DISCOVERY_INTERVAL_MINUTES="$(setting DISCOVERY_INTERVAL_MINUTES)" JAVA_TOOL_OPTIONS=-Xmx512m \
+    backend/build/install/job-agent-backend/bin/job-agent-backend &
+  backend=$!
+  wait "$backend"
+}
+
+phone() {
+  local sdk adb client devices
+  sdk=${ANDROID_HOME:-$(sed -n 's/^sdk\.dir=//p' mobile/local.properties 2> /dev/null)}
+  sdk=${sdk:-$HOME/Library/Android/sdk}
+  adb=$sdk/platform-tools/adb
+  [[ -x "$adb" ]] || die "adb is missing from $sdk/platform-tools. Install the SDK platform tools or set ANDROID_HOME."
+  client=$(setting GOOGLE_SERVER_CLIENT_ID)
+  [[ -n "$client" ]] || die "add GOOGLE_SERVER_CLIENT_ID, the web client ID, to .env first. The app requests tokens for it."
+  devices=$("$adb" devices | awk 'NR > 1 && $2 == "device"' | wc -l | tr -d ' ')
+  [[ -n "${ANDROID_SERIAL:-}" || "$devices" == 1 ]] \
+    || die "connect exactly one Android device over USB or wireless debugging, or set ANDROID_SERIAL ($devices found)."
+  mobile/gradlew -p mobile --quiet :androidApp:installDebug -PgoogleServerClientId="$client" -PapiBaseUrl="http://localhost:$api_port"
+  "$adb" reverse "tcp:$api_port" "tcp:$api_port" > /dev/null
+  "$adb" shell am start -n jobs.agent.android/.MainActivity > /dev/null
+  echo "Installed and opened the app. While adb stays connected, the phone's localhost:$api_port reaches this Mac."
+}
+
+status() {
+  if db_running; then echo "PostgreSQL  running on 127.0.0.1:$db_port"; else echo "PostgreSQL  stopped"; fi
+  if redis_running; then echo "Redis       running on 127.0.0.1:$redis_port"; else echo "Redis       stopped"; fi
+  local ready
+  ready=$(curl -s -m 3 "http://127.0.0.1:$api_port/health/ready" 2> /dev/null || true)
+  echo "API         ${ready:-not reachable on 127.0.0.1:$api_port}"
+}
+
+case "${1:-up}" in
+  up) up ;;
+  phone) phone ;;
+  status) status ;;
+  down)
+    ! in_use "$api_port" || die "the API still runs on port $api_port. Press Ctrl+C in its terminal; that stops PostgreSQL and Redis too."
+    stop_storage
+    ;;
+  *) sed -n '7,12p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2 ;;
+esac
