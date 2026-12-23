@@ -22,6 +22,7 @@ import jobs.agent.discovery.InboxSort
 import jobs.agent.discovery.JobCatalog
 import jobs.agent.discovery.JobFacts
 import jobs.agent.discovery.JobInbox
+import jobs.agent.discovery.JobOpportunity
 import jobs.agent.discovery.PageKey
 import jobs.agent.discovery.ProfileFacts
 import jobs.agent.discovery.QueryCursor
@@ -238,10 +239,13 @@ class PostgresDiscoveryStore(private val database: DataSource) :
                     m.status AS match_status, m.score AS match_score, m.blocked AS match_blocked, m.criteria::text AS match_criteria,
                     m.salary::text AS match_salary, m.reasons::text AS match_reasons, m.input_truncated AS match_truncated,
                     m.model AS match_model, m.assessed_at AS match_assessed_at,
+                    o.id AS opportunity_id, o.decision AS opportunity_decision, o.application_status AS opportunity_status,
                     CASE WHEN m.status = 'assessed' THEN m.score::int ELSE ${StoredMatch.UNRANKED} END AS rank
                 FROM inbox_entry e JOIN job_posting j ON j.id = e.job_id
                 LEFT JOIN job_match m ON ${currentMatch(matchContext)}
-                WHERE e.user_id = ? AND (e.blocked OR coalesce(m.blocked, false)) = ? AND (j.expires_at IS NULL OR j.expires_at > now())
+                $OPPORTUNITY_JOIN
+                WHERE e.user_id = ? AND $NOT_DISMISSED AND (e.blocked OR coalesce(m.blocked, false)) = ?
+                    AND (j.expires_at IS NULL OR j.expires_at > now())
             ) x $keyset
             ORDER BY $order LIMIT ?
         """.trimIndent()).use { stmt ->
@@ -289,6 +293,9 @@ class PostgresDiscoveryStore(private val database: DataSource) :
                                 assessedAt = getTimestamp("match_assessed_at").toInstant(),
                             )
                         },
+                        opportunity = getString("opportunity_id")?.let {
+                            JobOpportunity(it, getString("opportunity_decision"), getString("opportunity_status"))
+                        },
                     )
                 }
             }
@@ -301,7 +308,8 @@ class PostgresDiscoveryStore(private val database: DataSource) :
                 count(*) FILTER (WHERE e.blocked OR coalesce(m.blocked, false))
             FROM inbox_entry e JOIN job_posting j ON j.id = e.job_id
             LEFT JOIN job_match m ON ${currentMatch(matchContext)}
-            WHERE e.user_id = ? AND (j.expires_at IS NULL OR j.expires_at > now())
+            $OPPORTUNITY_JOIN
+            WHERE e.user_id = ? AND $NOT_DISMISSED AND (j.expires_at IS NULL OR j.expires_at > now())
         """.trimIndent()).use {
             var i = 0
             if (matchContext != null) it.setBytes(++i, matchContext)
@@ -358,6 +366,11 @@ class PostgresDiscoveryStore(private val database: DataSource) :
         fun currentMatch(matchContext: ByteArray?) = if (matchContext == null) "false"
             else "m.user_id = e.user_id AND m.job_id = e.job_id AND m.evaluation_hash = sha256(j.content_hash || ?::bytea)"
 
+        /** The user's own record for the posting of inbox entry e. The source identity survives a removed and relisted posting. */
+        const val OPPORTUNITY_JOIN =
+            "LEFT JOIN opportunity o ON o.user_id = e.user_id AND o.source = j.source AND o.source_job_id = j.source_job_id"
+        const val NOT_DISMISSED = "o.decision IS DISTINCT FROM 'dismissed'"
+
         const val CANDIDATE_SELECT = """
             SELECT j.id, j.content_hash, j.duplicate_of, j.title, j.company_name, j.categories, j.description,
                 j.location_restrictions, j.salary_currency, d.title AS duplicate_title, d.company_name AS duplicate_company
@@ -368,6 +381,5 @@ class PostgresDiscoveryStore(private val database: DataSource) :
         const val EVALUATION_HASH_OF_JOB = "sha256(j.content_hash || convert_to(coalesce(j.duplicate_of::text, ''), 'UTF8') || ?::bytea)"
         const val EVALUATION_HASH_OF_VALUES = "sha256(decode(v.content_hash, 'hex') || convert_to(v.duplicate_of, 'UTF8') || ?::bytea)"
         const val RECORD_BATCH = 1_000
-
     }
 }

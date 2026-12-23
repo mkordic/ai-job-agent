@@ -27,7 +27,12 @@ data class JobCard(
     val expiresAt: String?,
     val reasons: List<FilterReason>,
     val match: MatchDto?,
+    val opportunity: JobOpportunity?,
 )
+
+/** The user's own record for a job: its id, decision and hand-set application status. */
+@Serializable
+data class JobOpportunity(val id: String, val decision: String, val applicationStatus: String)
 
 @Serializable
 data class SourceAttribution(val name: String, val url: String)
@@ -126,6 +131,7 @@ class InboxService(
         match = item.match?.let {
             MatchDto(it.status, it.score, it.criteria, it.salary, it.inputTruncated, it.model, it.assessedAt.toString())
         },
+        opportunity = item.opportunity,
     )
 
     companion object {

@@ -24,6 +24,7 @@ class ServiceDependencies(
     val tasks = PostgresTaskQueue(database)
     val discovery = PostgresDiscoveryStore(database)
     val matching = PostgresMatchingStore(database)
+    val opportunities = PostgresOpportunityStore(database)
     /** Null when SECRETS_MASTER_KEY is unset. AI keys can then be neither stored nor used. */
     val secrets: SecretBox? = SecretBox.fromEnvironment()
     val apiKeys = PostgresApiKeyVault(database, secrets)

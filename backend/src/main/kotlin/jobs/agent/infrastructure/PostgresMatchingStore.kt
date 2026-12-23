@@ -263,12 +263,14 @@ class PostgresMatchingStore(private val database: DataSource) : MatchingProfileS
         val resultsSerializer = ListSerializer(CriterionResult.serializer())
         val reasonsSerializer = ListSerializer(FilterReason.serializer())
 
-        /** Unblocked, unexpired inbox jobs of user ? without an assessment for their content and context key ?. */
+        /** Unblocked, unexpired, undismissed inbox jobs of user ? without an assessment for their content and context key ?. */
         const val UNASSESSED = """
             FROM inbox_entry e JOIN job_posting j ON j.id = e.job_id
             WHERE e.user_id = ? AND NOT e.blocked AND (j.expires_at IS NULL OR j.expires_at > now())
               AND NOT EXISTS (SELECT 1 FROM job_match m WHERE m.user_id = e.user_id AND m.job_id = e.job_id
                   AND m.evaluation_hash = sha256(j.content_hash || ?::bytea))
+              AND NOT EXISTS (SELECT 1 FROM opportunity o WHERE o.user_id = e.user_id AND o.source = j.source
+                  AND o.source_job_id = j.source_job_id AND o.decision = 'dismissed')
         """
     }
 }

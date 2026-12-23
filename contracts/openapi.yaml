@@ -1,8 +1,8 @@
 openapi: 3.0.3
 info:
   title: AI Job Agent
-  version: 0.5.0
-  description: Service probes, Google identity exchange, application sessions, the signed-in user profile, search preferences, job discovery runs, the personal job inbox, AI matching settings with a bring-your-own-key budget, and AI matching runs.
+  version: 0.6.0
+  description: Service probes, Google identity exchange, application sessions, the signed-in user profile, search preferences, job discovery runs, the personal job inbox, decisions and hand-tracked applications, AI matching settings with a bring-your-own-key budget, and AI matching runs.
 paths:
   /health/live:
     get:
@@ -135,7 +135,7 @@ paths:
   /v1/me/jobs:
     get:
       operationId: listMyJobs
-      description: Unexpired jobs discovered for the signed-in user. The inbox view holds jobs without blocking reasons. The filtered view holds jobs with at least one blocking reason, including a must-have criterion that an AI assessment found unmet. A cursor is valid only with the sort that produced it.
+      description: Unexpired jobs discovered for the signed-in user. The inbox view holds jobs without blocking reasons. The filtered view holds jobs with at least one blocking reason, including a must-have criterion that an AI assessment found unmet. Jobs the user dismissed appear in neither view and are listed by listMyOpportunities. A cursor is valid only with the sort that produced it.
       security: [{appSession: []}]
       parameters:
         - {name: view, in: query, schema: {type: string, enum: [inbox, filtered], default: inbox}}
@@ -153,6 +153,74 @@ paths:
               schema: {$ref: '#/components/schemas/JobPage'}
         '400': {$ref: '#/components/responses/InvalidInput'}
         '401': {$ref: '#/components/responses/Unauthorized'}
+  /v1/me/opportunities:
+    get:
+      operationId: listMyOpportunities
+      description: The signed-in user's own records of jobs they decided on or applied to, last changed first. A record stays after its source posting is removed. A job with a decision and an application status appears in both matching views.
+      security: [{appSession: []}]
+      parameters:
+        - {name: view, in: query, schema: {type: string, enum: [saved, shortlisted, applications, dismissed], default: saved}}
+        - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 50, default: 20}}
+        - {name: cursor, in: query, description: Opaque value from nextCursor., schema: {type: string, maxLength: 200}}
+      responses:
+        '200':
+          description: One page of records.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OpportunityPage'}
+        '400': {$ref: '#/components/responses/InvalidInput'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+    post:
+      operationId: trackMyJob
+      description: Record a decision or an application status for a job in the signed-in user's inbox or filtered view. An existing record for the job is changed instead of duplicated. The status only records what the user did elsewhere. No application is sent.
+      security: [{appSession: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/NewOpportunity'}
+      responses:
+        '200': {$ref: '#/components/responses/Opportunity'}
+        '201': {$ref: '#/components/responses/Opportunity'}
+        '400': {$ref: '#/components/responses/InvalidInput'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {description: The job was never discovered for this user or its posting was removed.}
+        '413': {description: Request exceeds 16 KiB.}
+        '415': {description: JSON content type required.}
+  /v1/me/opportunities/{opportunityId}:
+    parameters:
+      - {$ref: '#/components/parameters/OpportunityId'}
+    patch:
+      operationId: changeMyOpportunity
+      description: Change or undo the decision, the application status or both. An omitted field keeps its value and none undoes it. Each actual change adds a dated history entry. Repeating the current value changes nothing.
+      security: [{appSession: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/OpportunityChange'}
+      responses:
+        '200': {$ref: '#/components/responses/Opportunity'}
+        '204': {description: Both values are now none. The record and its history were deleted.}
+        '400': {$ref: '#/components/responses/InvalidInput'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/OpportunityNotFound'}
+        '413': {description: Request exceeds 16 KiB.}
+        '415': {description: JSON content type required.}
+  /v1/me/opportunities/{opportunityId}/history:
+    parameters:
+      - {$ref: '#/components/parameters/OpportunityId'}
+    get:
+      operationId: getMyOpportunityHistory
+      security: [{appSession: []}]
+      responses:
+        '200':
+          description: Recorded changes, newest first. At most the 200 newest are returned.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OpportunityHistory'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/OpportunityNotFound'}
   /v1/me/matching-profile:
     get:
       operationId: getMyMatchingProfile
@@ -253,8 +321,16 @@ paths:
 components:
   securitySchemes:
     appSession: {type: http, scheme: bearer, bearerFormat: opaque}
+  parameters:
+    OpportunityId: {name: opportunityId, in: path, required: true, schema: {type: string, format: uuid}}
   responses:
     InvalidInput: {description: Malformed JSON or invalid fields.}
+    Opportunity:
+      description: The current record. HTTP 201 means it was created by this request.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Opportunity'}
+    OpportunityNotFound: {description: The signed-in user has no such record.}
     Unauthorized: {description: A valid unexpired application session is required.}
     SearchPreferences:
       description: Current user's discovery preferences. Both lists start empty.
@@ -341,7 +417,7 @@ components:
         nextCursor: {type: string, nullable: true}
     JobCard:
       type: object
-      required: [id, title, companyName, excerpt, applicationUrl, source, employmentType, seniority, salary, locationRestrictions, publishedAt, expiresAt, reasons, match]
+      required: [id, title, companyName, excerpt, applicationUrl, source, employmentType, seniority, salary, locationRestrictions, publishedAt, expiresAt, reasons, match, opportunity]
       properties:
         id: {type: string, format: uuid}
         title: {type: string}
@@ -370,6 +446,86 @@ components:
           nullable: true
           description: Null until a matching run assesses this job against the current matching profile.
           allOf: [{$ref: '#/components/schemas/MatchResult'}]
+        opportunity:
+          nullable: true
+          description: The user's own record for this job. Null until the user decides on it or marks an application.
+          allOf: [{$ref: '#/components/schemas/JobOpportunity'}]
+    JobOpportunity:
+      type: object
+      required: [id, decision, applicationStatus]
+      properties:
+        id: {type: string, format: uuid, description: Opportunity id for changeMyOpportunity.}
+        decision: {$ref: '#/components/schemas/Decision'}
+        applicationStatus: {$ref: '#/components/schemas/ApplicationStatus'}
+    Decision:
+      type: string
+      enum: [none, saved, shortlisted, dismissed]
+      description: What the user wants to do with the job. none means no decision. dismissed removes the job from the inbox and filtered views.
+    ApplicationStatus:
+      type: string
+      enum: [none, applied, interview, offer, rejected, withdrawn]
+      description: Set by the user by hand. none means no application is recorded. withdrawn means the user ended the application.
+    NewOpportunity:
+      type: object
+      additionalProperties: false
+      required: [jobId]
+      description: Set at least one of decision and applicationStatus. The value none is rejected here.
+      properties:
+        jobId: {type: string, format: uuid, description: The id of a JobCard.}
+        decision: {$ref: '#/components/schemas/Decision'}
+        applicationStatus: {$ref: '#/components/schemas/ApplicationStatus'}
+    OpportunityChange:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        decision: {$ref: '#/components/schemas/Decision'}
+        applicationStatus: {$ref: '#/components/schemas/ApplicationStatus'}
+    OpportunityPage:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items:
+          type: array
+          items: {$ref: '#/components/schemas/Opportunity'}
+        nextCursor: {type: string, nullable: true}
+    Opportunity:
+      type: object
+      required: [id, title, companyName, source, publishedAt, decision, applicationStatus, createdAt, updatedAt, listing]
+      properties:
+        id: {type: string, format: uuid}
+        title: {type: string, description: Title when the record was created.}
+        companyName: {type: string, description: Company name when the record was created.}
+        source: {$ref: '#/components/schemas/SourceAttribution'}
+        publishedAt: {type: string, format: date-time, description: Source publication time when the record was created.}
+        decision: {$ref: '#/components/schemas/Decision'}
+        applicationStatus: {$ref: '#/components/schemas/ApplicationStatus'}
+        createdAt: {type: string, format: date-time}
+        updatedAt: {type: string, format: date-time, description: Time of the last actual change.}
+        listing:
+          nullable: true
+          description: Null once the source posting expired or was removed. The record then offers no apply action.
+          allOf: [{$ref: '#/components/schemas/LiveListing'}]
+    LiveListing:
+      type: object
+      required: [applicationUrl, expiresAt]
+      properties:
+        applicationUrl: {type: string, format: uri, description: HTTPS link supplied by the source. Every apply action must use it unchanged.}
+        expiresAt: {type: string, format: date-time, nullable: true}
+    OpportunityHistory:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: {$ref: '#/components/schemas/OpportunityEvent'}
+    OpportunityEvent:
+      type: object
+      required: [kind, value, recordedAt]
+      properties:
+        kind: {type: string, enum: [decision, application_status]}
+        value: {type: string, enum: [none, saved, shortlisted, dismissed, applied, interview, offer, rejected, withdrawn], description: The value set by this change. none records that the user undid the earlier value.}
+        recordedAt: {type: string, format: date-time, description: When the user recorded the change in the app.}
     MatchResult:
       type: object
       required: [status, score, criteria, salary, inputTruncated, model, assessedAt]

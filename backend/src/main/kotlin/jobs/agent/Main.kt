@@ -25,6 +25,8 @@ import jobs.agent.matching.MatchingRuns
 import jobs.agent.matching.MatchingService
 import jobs.agent.matching.MatchingTaskHandler
 import jobs.agent.matching.matchingRoutes
+import jobs.agent.opportunities.OpportunityService
+import jobs.agent.opportunities.opportunityRoutes
 import jobs.agent.tasks.Worker
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -121,6 +123,7 @@ fun main() {
             apiV1 {
                 identityRoutes(GoogleIdentityVerifier.configured(), services.accounts, signIn)
                 discoveryRoutes(services.accounts, store, inbox, runs)
+                opportunityRoutes(services.accounts, OpportunityService(services.opportunities, registry))
                 matchingRoutes(services.accounts, matchingStore, AiAccounts(matchingStore, services.apiKeys, matchingStore), matchingRuns)
             }
         }.start(wait = true)

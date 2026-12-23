@@ -79,6 +79,7 @@ data class InboxItem(
     val expiresAt: Instant?,
     val reasons: List<FilterReason>,
     val match: StoredMatch?,
+    val opportunity: JobOpportunity?,
 )
 
 /** Per-user classification of discovered postings. Every operation is scoped to one user. */
@@ -91,6 +92,7 @@ interface JobInbox {
     /**
      * One page of the inbox or filtered view. A job is blocked when a deterministic filter or its current assessment blocks it.
      * Assessments count only when they were made for the job's current content and [matchContext]. A null context ignores them.
+     * Jobs the user dismissed are in neither view and are not counted.
      */
     fun page(userId: UUID, blocked: Boolean, sort: InboxSort, after: PageKey?, limit: Int, matchContext: ByteArray?): List<InboxItem>
     fun counts(userId: UUID, matchContext: ByteArray?): InboxCounts

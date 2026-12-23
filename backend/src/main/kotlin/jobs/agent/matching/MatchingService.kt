@@ -43,7 +43,10 @@ data class MatchRecord(
 
 /** Per-user assessments. Every operation is scoped to one user. */
 interface MatchStore {
-    /** Unblocked, unexpired inbox jobs without an assessment for their current content and [contextKey], newest first. */
+    /**
+     * Unblocked, unexpired inbox jobs without an assessment for their current content and [contextKey], newest first.
+     * Dismissed jobs are left out, so the user's AI budget is not spent on them.
+     */
     fun candidates(userId: UUID, contextKey: ByteArray, limit: Int): List<MatchCandidate>
     fun pending(userId: UUID, contextKey: ByteArray): Int
     fun record(userId: UUID, contextKey: ByteArray, record: MatchRecord)
