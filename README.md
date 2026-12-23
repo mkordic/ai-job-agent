@@ -1,6 +1,6 @@
 # AI Job Agent
 
-Private workspace for autonomous job discovery and AI-assisted matching. The shared mobile client supports Google sign-in, profile and search preferences, on-demand discovery, AI matching criteria with a monthly budget and the user's own Anthropic key, and a job inbox ranked by match score with filter reasons and quoted evidence. A background worker discovers real jobs from Himalayas on a schedule and ranks them. Guides: [identity and profile](docs/identity-profile.md) · [job discovery](docs/discovery.md) · [AI matching](docs/matching.md) · [deployment and dogfooding](docs/deployment.md).
+Private workspace for autonomous job discovery and AI-assisted matching. The shared mobile client supports Google sign-in, profile and search preferences, on-demand discovery, AI matching criteria with a monthly budget and the user's own Anthropic key, a job inbox ranked by match score with filter reasons and quoted evidence, and saved jobs and applications the user tracks by hand. A background worker discovers real jobs from Himalayas on a schedule and ranks them. Guides: [identity and profile](docs/identity-profile.md) · [job discovery](docs/discovery.md) · [AI matching](docs/matching.md) · [decisions and application tracking](docs/opportunities.md) · [deployment and dogfooding](docs/deployment.md).
 
 | Directory | Entry point |
 | --- | --- |

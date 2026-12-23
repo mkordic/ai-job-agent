@@ -61,7 +61,7 @@ Not verified: the UI on an Android device or emulator and on iOS, real Google si
 
 ## Open questions for the Product Owner
 
-1. Source terms require removing expired jobs. The worker deletes expired postings and their inbox entries. Later application tracking must keep its own snapshot of an application.
+1. Source terms require removing expired jobs. The worker deletes expired postings and their inbox entries. Later application tracking must keep its own snapshot of an application. Since 2026-12-23 the user's own record keeps a [minimal snapshot](opportunities.md#what-is-kept-after-a-posting-expires); the terms do not address such a record.
 2. Live search for "android developer" also returned AI-training gigs and a DevOps role. Himalayas offers `ai_training=hide`. Should that be a default preference, or should relevance wait for M1.4 AI matching?
 3. Postings closed before their expiry date stay visible until expiry. Checking them through the single-job endpoint (HTTP 410) costs requests and is not implemented.
 4. Anonymous Himalayas limits are undocumented. A free API key raises them to 60 requests per minute but needs an account, which requires your approval.

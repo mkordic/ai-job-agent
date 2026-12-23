@@ -1,11 +1,11 @@
 # AI Job Agent — product, architecture and implementation roadmap
 
-Handoff for Claude, the implementing engineer, and the Product Owner, who also serves as technical reviewer. This document consolidates the original implementation kickoff and project records through **2026-12-09**, at repository revision `c13a2d1`. Owner decisions of **2026-12-23** are included and dated where they apply.
+Handoff for Claude, the implementing engineer, and the Product Owner, who also serves as technical reviewer. This document consolidates the original implementation kickoff and project records through **2026-12-09**, at repository revision `c13a2d1`. Owner decisions of **2026-12-23** and the first implemented part of M2 are included and dated where they apply.
 
 | Status used below | Meaning |
 | --- | --- |
 | **Agreed** | Product requirement, architectural decision or operating instruction from the owner. Later dated owner decisions take precedence over the kickoff. |
-| **Implemented** | Behavior in the M1 baseline. Defaults selected during implementation can still be open product decisions. |
+| **Implemented** | Behavior in the M1 baseline, or in a later part marked with its date. Defaults selected during implementation can still be open product decisions. |
 | **Verified** | A specific result recorded in a project verification report. The environment and limits of the check matter. |
 | **Proposed** | Suggested sequence, design detail or acceptance criterion for future work. The owner can adopt or change it. |
 | **Open** | Product choice, permission or verification still outstanding. |
@@ -73,9 +73,9 @@ The M1 boundary explicitly excludes automatic submissions, integration of all 21
 
 | Area | Current entry point and contract |
 | --- | --- |
-| Transport | OpenAPI 3.0.3, service contract 0.5.0. Health routes are anonymous. Session exchange accepts a Google ID token. Protected `/v1/me` resources cover profile, search preferences, discovery runs, jobs, matching profile, AI settings, write-only key management and matching runs. [API contract](../contracts/openapi.yaml) |
+| Transport | OpenAPI 3.0.3, service contract 0.6.0. Health routes are anonymous. Session exchange accepts a Google ID token. Protected `/v1/me` resources cover profile, search preferences, discovery runs, jobs, opportunities, matching profile, AI settings, write-only key management and matching runs. [API contract](../contracts/openapi.yaml) |
 | Backend | Kotlin/JVM 21. `APP_ROLES` selects API, worker or both from the same artifact. Compose separates the roles. Worker tasks use PostgreSQL claims with `SKIP LOCKED`, fencing, heartbeats, recovery, backoff and active-task idempotency. Source-specific code sits behind `JobSource` and `ConnectorRegistry`. Model-specific code sits behind `AiProvider` and `AiSession`. [Backend](../backend) |
-| Data | V1 introduces application users, V2 identities/sessions/profile, V3 discovery/queue/inbox and V4 matching/credentials/budget. Preserve per-user ownership when sharing public catalog data. [Migrations](../backend/src/main/resources/db/migration) |
+| Data | V1 introduces application users, V2 identities/sessions/profile, V3 discovery/queue/inbox, V4 matching/credentials/budget and V5 opportunities with their history. Preserve per-user ownership when sharing public catalog data. [Migrations](../backend/src/main/resources/db/migration) |
 | Mobile and tests | KMP/CMP shared screens and HTTP clients, native sign-in hosts, Android JDK 17 and SDK 36. The optional monorepo integration test exercises the actual shared client against the backend over loopback. [Mobile](../mobile) · [Integration tests](../integration) |
 
 ## 4. Operations, dogfooding and remaining M1 evidence
@@ -104,13 +104,17 @@ The **capabilities** in section 1 are agreed. **M2–M8, their names, boundaries
 | **M7 · Application tracking and email assistance** | Extend the manual status history from M2 to email-assisted updates. With the user's permission, associate relevant messages with applications, propose status changes, show the evidence and let the user correct ambiguous matches. Add follow-up visibility to the priority queue. | Needs the status record from M2, linked to M4 drafts where they exist. A duplicate confirmation email produces one event, an ambiguous employer message waits for review, and the user's history remains available after the posting expires. Email provider, scopes and retention require a decision. |
 | **M8 · Expansion informed by dogfooding** | Add high-value connectors and AI providers incrementally, optional notifications and the later web client. Broaden onboarding beyond the initial allowlist when tenant isolation, per-user budget controls, operations and support have been exercised. Evaluate fuller permitted browser automation only for selected workflows. | Needs evidence of which opportunities and workflows users actually use. Each added connector or provider passes contract, cost, isolation and failure tests. A web client consumes the same application API. Platform count, launch timing and spend remain owner decisions. |
 
+**M2 progress — Implemented on 2026-12-23.** The first part of M2 is in the repository: save, shortlist and dismiss, an application status set by hand, a dated history and a minimal per-user record that outlives the source posting. Dismissed jobs leave the inbox and the AI matching queue and can be restored. The shared UI has the actions on each job card and a My jobs tab. Isolation between two users and survival of the purge are covered by integration tests. The new screens were compiled, not yet used on a device. [Behavior, decisions and verification](opportunities.md)
+
+Still open in M2: pay that raises the score, estimates for missing pay, flexible criteria and the breakdown of each factor. They wait for dogfooding results.
+
 **Why this order.** M2 tests whether the agent surfaces jobs worth acting on. M3 gives drafting a trustworthy source of candidate facts. M4 is useful even on a platform that permits only manual submission. M5 tests source diversity without tying the whole roadmap to one site's authenticated workflow. M6 adds external side effects only where the cost, permission and outcome are known. M7 can begin as soon as there is a reliable application record.
 
 ## 6. Decisions still open
 
 | Area | Questions Claude should carry forward |
 | --- | --- |
-| Discovery quality and coverage | Should AI-training roles be excluded by default? When should early closure be checked against the detail endpoint? Is the additional allowance of a free Himalayas key worth creating an account? Which source adds the most eligible, well-paid jobs for the first user? What application facts may be retained after required posting removal? |
+| Discovery quality and coverage | Should AI-training roles be excluded by default? When should early closure be checked against the detail endpoint? Is the additional allowance of a free Himalayas key worth creating an account? Which source adds the most eligible, well-paid jobs for the first user? The source terms do not say what a user may keep after a posting must be removed. M2 keeps a [minimal record](opportunities.md#what-is-kept-after-a-posting-expires) and needs the owner's confirmation. |
 | Financial ranking and flexibility | Decided on 2026-12-23: higher pay raises the score and missing pay gets a realistic estimate. This replaces the M1 rule in [matching](matching.md) that salaries are never estimated and needs a new provenance value in the contract. Still open: the weights, the basis of an estimate (comparable listings with stated pay, the model or both), how much an estimate counts next to stated pay, pay periods and whether a dated FX source is desirable. Decide how flexible criteria affect visibility and priority, and how a user overrides an order. |
 | AI operation and spend | Decided on 2026-12-23: Anthropic with the user's own API key is the provider for now. Still open: a dogfood budget and permission for a live call, preferred default model, key validation at entry, run size, triggers after criteria edits, treatment of refusals and how model prices are updated. A simulated SDK call does not establish a real bill or production model availability. |
 | Hosting, access and CI | Obtain laptop access for read-only preflight. ADR-008, public HTTPS through approved port forwarding, stands. Before the laptop goes live, the owner confirms it or approves a private VPN for the first weeks instead. Hostname, DNS and CGNAT handling follow from that choice. Decide Linux uptime expectations, off-site backups, master-key custody/rotation and CI runners for the public repository. The Android/web OAuth clients were exercised; iOS registration and the full host build still need verification. The M1.3 notes also leave the local Kotlin/Native cache location open. |
@@ -125,4 +129,5 @@ The repository adds implementation decisions and dated evidence. Use the contrac
 - [Contributor agreement](../AGENTS.md) · [Repository entry points and run commands](../README.md) · [Product and architecture](architecture.md)
 - [M1.0–M1.1 preflight and foundation](preflight.md) · [M1.2 identity and profile](identity-profile.md)
 - [M1.3 discovery and connector rules](discovery.md) · [M1.4 matching and budget ledger](matching.md)
+- [M2 opportunity decisions and application tracking](opportunities.md)
 - [M1.5 deployment, recovery and dated dogfood results](deployment.md) · [Current OpenAPI contract](../contracts/openapi.yaml)
