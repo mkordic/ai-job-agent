@@ -124,7 +124,17 @@ Not verified: anything on the laptop, Caddy's certificate issuance, router forwa
 | Phone to Mac | With the stack running and `adb reverse tcp:8080 tcp:8080` over wireless debugging, `curl http://localhost:8080/health/ready` on the phone returned `{"status":"ready"}`. |
 | Real Google sign-in | The owner created the web and Android clients and the API ran with `GOOGLE_SERVER_CLIENT_ID` and a one-address `SIGN_IN_ALLOWLIST`. The debug app built with that client ID signed the owner in on the phone. The database then held exactly one account, and the API logged no refusal. |
 
-Not verified: discovery against Himalayas through this stack, a live Anthropic call and a refusal for a second Google account on a real device.
+Not verified on that date: discovery against Himalayas through this stack, a live Anthropic call and a refusal for a second Google account on a real device.
+
+## Verification on 2026-12-23
+
+| Check | Result |
+| --- | --- |
+| Discovery from the phone | **Live service.** The owner signed in on the Android phone, saved five search terms and started a run. It succeeded on the first attempt: 237 postings fetched, 175 new, 173 in the inbox and 2 filtered as duplicates. 37 of the 175 state pay. |
+| Update to contract 0.6.0 with migration V5 | **Local process.** The stopped database was copied first. Flyway then applied V5 to the database with these postings, and the account, the postings and the inbox entries were unchanged. |
+| New app version | Installed over adb and opened on the phone without a crash. |
+
+Not verified: a live Anthropic call and a refusal for a second Google account on a real device.
 
 ## Open questions and blockers for the Product Owner
 

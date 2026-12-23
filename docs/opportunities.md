@@ -65,7 +65,9 @@ The [Himalayas terms](https://himalayas.app/terms) and [API page](https://himala
 
 The new backend tests use two users over one shared posting. Neither can list, change, undo or read the history of the other's record, a dismissal by one leaves the other's inbox unchanged, and a body or query that names another user has no effect. A record with an application survives the purge of its posting and can still be updated. A listing that returns keeps its decision. The tests also cover concurrent requests, paging and rejected input.
 
-Not verified: the new screens on an Android device, an emulator or iOS. They were compiled and never displayed, so layout, the scrolling tab row and touch behavior need a check on the phone. The migration ran only on empty databases, not on one with dogfooding data.
+On the owner's Android phone the merged app opens, shows all five tabs and shows the decision and status controls on an inbox card. The owner tried saving, dismissing with undo, the application status, the history and the shortened country list, and reported that all of it works. The database agrees as far as it can: two saved jobs with their history, and four records that were created and then removed by an undo. A removed record leaves no trace of which value it held. An earlier attempt failed because the USB connection had dropped, which also removes the `adb reverse` mapping. The error text now names a missing connection; that change passes the mobile tests and is installed on the phone, but the text has not been seen there.
+
+Not verified: a change from one value to another on a device, such as applied to interview, and any of the new screens on iOS. The migration has since run on the dogfooding database with 175 postings without changing existing data ([deployment](deployment.md#verification-on-2026-12-23)).
 
 ## Open questions for the Product Owner
 
