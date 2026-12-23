@@ -13,7 +13,7 @@ A signed-in user stores up to five search terms and up to thirty excluded terms.
 
 The worker schedules a run for every user with search terms when the last run was requested more than `DISCOVERY_INTERVAL_MINUTES` ago (default 60, minimum 15). A run executes each term against each connector with keyword search, upserts postings into the shared catalog, classifies them for the requesting user and records a summary.
 
-The Android and iOS clients share three tabs. Inbox has "Find jobs now", manual refresh and the latest run status. Filtered lists blocked jobs with their reasons. Profile holds the M1.2 profile, the search preferences and sign-out. Each job card shows salary with currency and period, location restrictions, reasons, a visible "Source: Himalayas" link and an "Apply on source" button. Links open only over HTTPS.
+The Android and iOS clients share three tabs. Inbox has "Find jobs now", manual refresh and the latest run status. Filtered lists blocked jobs with their reasons. Profile holds the M1.2 profile, the search preferences and sign-out. Each job card shows salary with currency and period, location restrictions (more than five countries are counted and open on request), reasons, a visible "Source: Himalayas" link and an "Apply on source" button. Links open only over HTTPS.
 
 ## Design decisions
 

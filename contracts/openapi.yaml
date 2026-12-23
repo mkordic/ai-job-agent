@@ -435,7 +435,7 @@ components:
           allOf: [{$ref: '#/components/schemas/Salary'}]
         locationRestrictions:
           type: array
-          description: Country names stated by the source. Empty means the source lists no geographic restriction.
+          description: Country names stated by the source. Empty means the source lists no geographic restriction. When it is not empty, reasons holds a location entry unless the user's country of residence is on the list.
           items: {type: string}
         publishedAt: {type: string, format: date-time, description: Source publication or last update time.}
         expiresAt: {type: string, format: date-time, nullable: true}

@@ -35,14 +35,28 @@ class JobFormattingTest {
 
     @Test
     fun descriptiveLines() {
-        assertEquals("No location restriction listed", locationLine(emptyList()))
-        assertEquals("Location: Serbia, Germany", locationLine(listOf("Serbia", "Germany")))
+        assertEquals("No location restriction listed", locationLine(emptyList(), emptyList()))
+        assertEquals("Location: Serbia, Germany", locationLine(listOf("Serbia", "Germany"), emptyList()))
         assertEquals("Filtered: Mentions fintech", reasonLine(FilterReason("excluded_term", true, "Mentions fintech")))
         assertEquals("Note: Salary not disclosed", reasonLine(FilterReason("salary_undisclosed", false, "Salary not disclosed")))
         assertNull(employmentLine(null, emptyList()))
         assertEquals("Full Time · Senior, Mid-level", employmentLine("Full Time", listOf("Senior", "Mid-level")))
         assertEquals("Contractor", employmentLine("Contractor", emptyList()))
         assertEquals(listOf("android developer", "kotlin"), termsFrom("  android developer \n\n kotlin\n  "))
+    }
+
+    @Test
+    fun longCountryListsAreCounted() {
+        val five = List(5) { "Country $it" }
+        val six = five + "Country 5"
+        assertFalse(isLongCountryList(five))
+        assertEquals("Location: Country 0, Country 1, Country 2, Country 3, Country 4", locationLine(five, emptyList()))
+        assertTrue(isLongCountryList(six))
+        val salary = FilterReason("salary_undisclosed", false, "Not disclosed")
+        assertEquals("Location: 6 countries, including yours", locationLine(six, listOf(salary)))
+        // Without a confirmed match the line makes no claim. The reason itself is shown on the card.
+        assertEquals("Location: 6 countries", locationLine(six, listOf(FilterReason("location_unknown", false, "Unknown"))))
+        assertEquals("Location: 6 countries", locationLine(six, listOf(salary, FilterReason("location_not_eligible", true, "Not listed"))))
     }
 
     @Test

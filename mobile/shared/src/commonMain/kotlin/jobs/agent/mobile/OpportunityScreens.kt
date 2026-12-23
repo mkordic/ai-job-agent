@@ -139,7 +139,7 @@ internal fun OpportunityList(
                 throw e
             } catch (e: Exception) {
                 val status = (e as? AccountRequestFailed)?.status
-                if (status == HttpStatusCode.Unauthorized) onExpired() else problems[record.id] = changeFailureMessage(status, recorded = true)
+                if (status == HttpStatusCode.Unauthorized) onExpired() else problems[record.id] = changeFailureMessage(e, recorded = true)
             } finally {
                 changing.remove(record.id)
             }

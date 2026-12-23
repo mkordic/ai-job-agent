@@ -61,7 +61,7 @@ internal fun JobList(
                 throw e
             } catch (e: Exception) {
                 val status = (e as? AccountRequestFailed)?.status
-                if (status == HttpStatusCode.Unauthorized) onExpired() else problems[job.id] = changeFailureMessage(status, recorded = record != null)
+                if (status == HttpStatusCode.Unauthorized) onExpired() else problems[job.id] = changeFailureMessage(e, recorded = record != null)
             } finally {
                 changing.remove(job.id)
             }
@@ -158,7 +158,7 @@ private fun JobCardView(job: JobCard, enabled: Boolean, problem: String?, onChan
                 extracted.evidence?.let { Text("\u201C$it\u201D", style = MaterialTheme.typography.bodySmall, fontStyle = FontStyle.Italic) }
             }
             employmentLine(job.employmentType, job.seniority)?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-            Text(locationLine(job.locationRestrictions), style = MaterialTheme.typography.bodySmall)
+            LocationDetails(job)
             if (job.excerpt.isNotBlank()) {
                 Text(job.excerpt, style = MaterialTheme.typography.bodySmall, maxLines = 4, overflow = TextOverflow.Ellipsis)
             }
@@ -181,6 +181,17 @@ private fun JobCardView(job: JobCard, enabled: Boolean, problem: String?, onChan
             )
             problem?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
         }
+    }
+}
+
+/** A long country list opens on request, so the decision buttons stay close to the title. */
+@Composable
+private fun LocationDetails(job: JobCard) {
+    var open by remember { mutableStateOf(false) }
+    Text(locationLine(job.locationRestrictions, job.reasons), style = MaterialTheme.typography.bodySmall)
+    if (isLongCountryList(job.locationRestrictions)) {
+        if (open) Text(job.locationRestrictions.joinToString(", "), style = MaterialTheme.typography.bodySmall)
+        TextButton(onClick = { open = !open }) { Text(if (open) "Hide countries" else "Show countries") }
     }
 }
 

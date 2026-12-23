@@ -44,9 +44,12 @@ class OpportunityFormattingTest {
 
     @Test
     fun changeFailuresSayWhatToDo() {
-        assertEquals("This record no longer exists. Tap Refresh.", changeFailureMessage(HttpStatusCode.NotFound, recorded = true))
+        assertEquals("This record no longer exists. Tap Refresh.", changeFailureMessage(AccountRequestFailed(HttpStatusCode.NotFound), recorded = true))
         assertEquals("This listing is no longer available, so it cannot be recorded. Tap Refresh.",
-            changeFailureMessage(HttpStatusCode.NotFound, recorded = false))
-        assertEquals("Could not save this change. Try again.", changeFailureMessage(null, recorded = true))
+            changeFailureMessage(AccountRequestFailed(HttpStatusCode.NotFound), recorded = false))
+        assertEquals("Could not save this change. Try again.",
+            changeFailureMessage(AccountRequestFailed(HttpStatusCode.InternalServerError), recorded = true))
+        assertEquals("No answer from the server. Check the connection and try again.",
+            changeFailureMessage(kotlinx.io.IOException("disconnected"), recorded = false))
     }
 }

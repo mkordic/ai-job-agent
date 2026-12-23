@@ -3,6 +3,7 @@ package jobs.agent.mobile
 import io.ktor.http.HttpStatusCode
 import kotlin.math.abs
 import kotlin.math.roundToLong
+import kotlinx.io.IOException
 
 /** Opens only absolute HTTPS links supplied by the backend; anything else stays inert. */
 internal fun isOpenableLink(url: String): Boolean =
@@ -43,8 +44,21 @@ internal fun employmentLine(employmentType: String?, seniority: List<String>): S
     listOfNotNull(employmentType?.takeIf { it.isNotBlank() }, seniority.takeIf { it.isNotEmpty() }?.joinToString(", "))
         .takeIf { it.isNotEmpty() }?.joinToString(" · ")
 
-internal fun locationLine(restrictions: List<String>): String =
-    if (restrictions.isEmpty()) "No location restriction listed" else "Location: " + restrictions.joinToString(", ")
+/** Longer country lists are collapsed on the card, because remote listings can name about 200 countries. */
+private const val MAX_COUNTRIES_IN_LINE = 5
+
+internal fun isLongCountryList(restrictions: List<String>): Boolean = restrictions.size > MAX_COUNTRIES_IN_LINE
+
+/**
+ * Names a few countries and counts many. The backend checks the user's country against the list and adds a location reason
+ * unless it is there, so the line claims a match only without such a reason.
+ */
+internal fun locationLine(restrictions: List<String>, reasons: List<FilterReason>): String = when {
+    restrictions.isEmpty() -> "No location restriction listed"
+    !isLongCountryList(restrictions) -> "Location: " + restrictions.joinToString(", ")
+    reasons.any { it.code == "location_unknown" || it.code == "location_not_eligible" } -> "Location: ${restrictions.size} countries"
+    else -> "Location: ${restrictions.size} countries, including yours"
+}
 
 internal fun reasonLine(reason: FilterReason): String =
     (if (reason.blocking) "Filtered: " else "Note: ") + reason.detail
@@ -278,8 +292,13 @@ internal fun removalWarning(listingLive: Boolean): String = "This deletes your r
     if (listingLive) "" else " The listing is gone from the source, so the job cannot be added again."
 
 /** [recorded] is false when the failed change would have created the record. */
-internal fun changeFailureMessage(status: HttpStatusCode?, recorded: Boolean): String = when {
-    status == HttpStatusCode.NotFound && recorded -> "This record no longer exists. Tap Refresh."
-    status == HttpStatusCode.NotFound -> "This listing is no longer available, so it cannot be recorded. Tap Refresh."
-    else -> "Could not save this change. Try again."
+internal fun changeFailureMessage(error: Exception, recorded: Boolean): String {
+    val status = (error as? AccountRequestFailed)?.status
+    return when {
+        // Connection failures and timeouts of every client engine.
+        error is IOException -> "No answer from the server. Check the connection and try again."
+        status == HttpStatusCode.NotFound && recorded -> "This record no longer exists. Tap Refresh."
+        status == HttpStatusCode.NotFound -> "This listing is no longer available, so it cannot be recorded. Tap Refresh."
+        else -> "Could not save this change. Try again."
+    }
 }
