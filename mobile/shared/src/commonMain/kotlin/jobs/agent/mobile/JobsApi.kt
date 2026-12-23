@@ -56,6 +56,10 @@ internal data class MatchResult(
 @Serializable
 internal data class FilterReason(val code: String, val blocking: Boolean, val detail: String)
 
+/** The user's own record for a job. Null on a card until the user decides on the job or marks an application. */
+@Serializable
+internal data class JobOpportunity(val id: String, val decision: String, val applicationStatus: String)
+
 @Serializable
 internal data class JobCard(
     val id: String,
@@ -72,6 +76,7 @@ internal data class JobCard(
     val expiresAt: String? = null,
     val reasons: List<FilterReason>,
     val match: MatchResult? = null,
+    val opportunity: JobOpportunity? = null,
 )
 
 @Serializable

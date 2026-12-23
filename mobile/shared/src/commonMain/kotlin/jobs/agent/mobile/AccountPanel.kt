@@ -17,14 +17,16 @@ private object CurrentSession {
     var value by mutableStateOf<AppSession?>(null)
 }
 
-private val tabs = listOf("Inbox", "Filtered", "Matching", "Profile")
-private const val MATCHING_TAB = 2
+private val tabs = listOf("Inbox", "Filtered", "My jobs", "Matching", "Profile")
+private const val MY_JOBS_TAB = 2
+private const val MATCHING_TAB = 3
 
 /** Fills the remaining height. Signed-out content scrolls; signed-in tabs manage their own scrolling. */
 @Composable
 internal fun AccountPanel(
     accounts: AccountApi,
     jobs: JobsApi,
+    opportunities: OpportunitiesApi,
     matching: MatchingApi,
     google: GoogleSignInLauncher,
     modifier: Modifier = Modifier,
@@ -88,9 +90,12 @@ internal fun AccountPanel(
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var sortWire by rememberSaveable { mutableStateOf(JobSort.Rank.wire) }
     val sort = JobSort.entries.firstOrNull { it.wire == sortWire } ?: JobSort.Rank
+    var myJobsWire by rememberSaveable { mutableStateOf(OpportunityView.Saved.wire) }
+    val myJobs = OpportunityView.entries.firstOrNull { it.wire == myJobsWire } ?: OpportunityView.Saved
 
     Column(modifier.fillMaxWidth()) {
-        PrimaryTabRow(selectedTabIndex = tab) {
+        // Five labels do not fit a narrow phone side by side.
+        PrimaryScrollableTabRow(selectedTabIndex = tab, edgePadding = 0.dp) {
             tabs.forEachIndexed { index, title ->
                 Tab(selected = tab == index, onClick = { tab = index }, text = { Text(title) })
             }
@@ -98,7 +103,7 @@ internal fun AccountPanel(
         key(session) {
             val token = session.accessToken
             when (tab) {
-                0 -> JobList(jobs, token, JobView.Inbox, sort, expire, Modifier.weight(1f)) { refresh ->
+                0 -> JobList(jobs, opportunities, token, JobView.Inbox, sort, expire, Modifier.weight(1f)) { refresh ->
                     var statusKey by remember { mutableIntStateOf(0) }
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         DiscoveryPanel(jobs, token, expire) {
@@ -109,12 +114,13 @@ internal fun AccountPanel(
                         SortChips(sort) { sortWire = it.wire }
                     }
                 }
-                1 -> JobList(jobs, token, JobView.Filtered, JobSort.Recent, expire, Modifier.weight(1f)) { refresh ->
+                1 -> JobList(jobs, opportunities, token, JobView.Filtered, JobSort.Recent, expire, Modifier.weight(1f)) { refresh ->
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("Jobs your preferences excluded. Each card shows why.", style = MaterialTheme.typography.bodySmall)
                         OutlinedButton(onClick = refresh) { Text("Refresh") }
                     }
                 }
+                MY_JOBS_TAB -> OpportunityList(opportunities, token, myJobs, { myJobsWire = it.wire }, expire, Modifier.weight(1f))
                 MATCHING_TAB -> Column(
                     Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(24.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp),

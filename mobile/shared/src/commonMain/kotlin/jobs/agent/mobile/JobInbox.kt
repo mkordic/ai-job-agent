@@ -5,8 +5,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -18,6 +18,7 @@ import kotlinx.coroutines.launch
 @Composable
 internal fun JobList(
     api: JobsApi,
+    opportunities: OpportunitiesApi,
     token: String,
     view: JobView,
     sort: JobSort,
@@ -27,6 +28,10 @@ internal fun JobList(
 ) {
     val scope = rememberCoroutineScope()
     val jobs = remember { mutableStateListOf<JobCard>() }
+    val changing = remember { mutableStateMapOf<String, Unit>() }
+    val problems = remember { mutableStateMapOf<String, String>() }
+    // What each job was before the user dismissed it here, so Undo restores a saved job as saved.
+    val beforeDismissal = remember { mutableMapOf<String, String>() }
     var cursor by remember { mutableStateOf<String?>(null) }
     var loading by remember { mutableStateOf(false) }
     var loaded by remember { mutableStateOf(false) }
@@ -39,12 +44,37 @@ internal fun JobList(
         else message = "Could not load jobs. Try again."
     }
 
+    fun change(job: JobCard, change: OpportunityChange) {
+        if (job.id in changing) return
+        changing[job.id] = Unit
+        problems.remove(job.id)
+        val record = job.opportunity
+        scope.launch {
+            try {
+                val updated = if (record == null) opportunities.track(token, job.id, change) else opportunities.change(token, record.id, change)
+                if (change.decision == Decision.Dismissed.wire) beforeDismissal[job.id] = record?.decision ?: Decision.None.wire
+                val index = jobs.indexOfFirst { it.id == job.id }
+                if (index >= 0) {
+                    jobs[index] = jobs[index].copy(opportunity = updated?.let { JobOpportunity(it.id, it.decision, it.applicationStatus) })
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val status = (e as? AccountRequestFailed)?.status
+                if (status == HttpStatusCode.Unauthorized) onExpired() else problems[job.id] = changeFailureMessage(status, recorded = record != null)
+            } finally {
+                changing.remove(job.id)
+            }
+        }
+    }
+
     LaunchedEffect(api, token, view, sort, refreshKey) {
         loading = true
         message = null
         try {
             val page = api.jobs(token, view, sort)
             jobs.clear()
+            problems.clear()
             jobs.addAll(page.items.distinctBy { it.id })
             cursor = page.nextCursor
             loaded = true
@@ -69,7 +99,16 @@ internal fun JobList(
                 JobView.Filtered -> "No filtered jobs. Jobs excluded by your preferences appear here with the reason."
             })
         }
-        items(jobs, key = { it.id }) { JobCardView(it) }
+        items(jobs, key = { it.id }) { job ->
+            val enabled = job.id !in changing
+            if (job.opportunity?.decision == Decision.Dismissed.wire) {
+                DismissedJobRow(job, enabled, problems[job.id]) {
+                    change(job, OpportunityChange(decision = beforeDismissal[job.id] ?: Decision.None.wire))
+                }
+            } else {
+                JobCardView(job, enabled, problems[job.id]) { change(job, it) }
+            }
+        }
         val next = cursor
         if (next != null) item(key = "more") {
             Button(enabled = !loading, onClick = {
@@ -92,17 +131,20 @@ internal fun JobList(
     }
 }
 
+/** Replaces a card the user just dismissed. It disappears with the next refresh and stays reachable in My jobs. */
 @Composable
-private fun JobCardView(job: JobCard) {
-    val links = LocalUriHandler.current
-    fun open(url: String) {
-        if (!isOpenableLink(url)) return
-        try {
-            links.openUri(url)
-        } catch (_: Exception) {
-            // No browser available. The link stays visible on the card.
+private fun DismissedJobRow(job: JobCard, enabled: Boolean, problem: String?, onUndo: () -> Unit) {
+    Column {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Dismissed: ${job.title}", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+            TextButton(enabled = enabled, onClick = onUndo) { Text("Undo") }
         }
+        problem?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
     }
+}
+
+@Composable
+private fun JobCardView(job: JobCard, enabled: Boolean, problem: String?, onChange: (OpportunityChange) -> Unit) {
     OutlinedCard(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(job.title, style = MaterialTheme.typography.titleMedium)
@@ -129,15 +171,15 @@ private fun JobCardView(job: JobCard) {
                 )
             }
             Text("Published ${shortTimestamp(job.publishedAt)}", style = MaterialTheme.typography.labelSmall)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(enabled = isOpenableLink(job.applicationUrl), onClick = { open(job.applicationUrl) }) {
-                    Text("Apply on source")
-                }
-                if (isOpenableLink(job.source.url)) {
-                    TextButton(onClick = { open(job.source.url) }) { Text("Source: ${job.source.name}") }
-                }
-            }
-            if (!isOpenableLink(job.source.url)) Text("Source: ${job.source.name}", style = MaterialTheme.typography.labelMedium)
+            SourceActions(job.applicationUrl, job.source)
+            TrackingControls(
+                decision = job.opportunity?.decision ?: Decision.None.wire,
+                applicationStatus = job.opportunity?.applicationStatus ?: ApplicationStatus.None.wire,
+                listingLive = true,
+                enabled = enabled,
+                onChange = onChange,
+            )
+            problem?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
         }
     }
 }

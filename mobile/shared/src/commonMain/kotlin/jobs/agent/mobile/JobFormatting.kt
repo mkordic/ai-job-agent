@@ -205,3 +205,81 @@ internal fun cleanCriteria(rows: List<Criterion>): List<Criterion> {
     val seen = HashSet<String>()
     return rows.map { it.copy(text = it.text.trim()) }.filter { it.text.isNotEmpty() && seen.add(it.text.lowercase()) }
 }
+
+internal fun decisionLabel(decision: String): String = when (decision) {
+    "none" -> "No decision"
+    "saved" -> "Saved"
+    "shortlisted" -> "Shortlisted"
+    "dismissed" -> "Dismissed"
+    else -> decision
+}
+
+internal fun decisionAction(decision: Decision): String = when (decision) {
+    Decision.None -> "Undo"
+    Decision.Saved -> "Save"
+    Decision.Shortlisted -> "Shortlist"
+    Decision.Dismissed -> "Dismiss"
+}
+
+internal fun applicationStatusLabel(status: String): String = when (status) {
+    "none" -> "Not applied"
+    "applied" -> "Applied"
+    "interview" -> "Interview"
+    "offer" -> "Offer"
+    "rejected" -> "Rejected"
+    "withdrawn" -> "Withdrawn"
+    else -> status
+}
+
+internal fun historyLine(event: OpportunityEvent): String {
+    val change = when {
+        event.kind == "decision" && event.value == "none" -> "Decision undone"
+        event.kind == "decision" -> decisionLabel(event.value)
+        event.kind == "application_status" && event.value == "none" -> "Application status undone"
+        event.kind == "application_status" -> "Application: ${applicationStatusLabel(event.value)}"
+        else -> "${event.kind}: ${event.value}"
+    }
+    return "${shortTimestamp(event.recordedAt)} · $change"
+}
+
+internal fun listingLine(listing: LiveListing?): String = when {
+    listing == null -> "This listing expired or was removed. Your record stays here."
+    listing.expiresAt == null -> "Listing is open."
+    else -> "Listing is open until ${shortTimestamp(listing.expiresAt)}."
+}
+
+internal fun opportunityViewLabel(view: OpportunityView): String = when (view) {
+    OpportunityView.Saved -> "Saved"
+    OpportunityView.Shortlisted -> "Shortlisted"
+    OpportunityView.Applications -> "Applications"
+    OpportunityView.Dismissed -> "Dismissed"
+}
+
+internal fun emptyOpportunities(view: OpportunityView): String = when (view) {
+    OpportunityView.Saved -> "No saved jobs. Tap Save on a job in your inbox."
+    OpportunityView.Shortlisted -> "No shortlisted jobs. Tap Shortlist on the jobs you want to pursue first."
+    OpportunityView.Applications -> "No applications yet. After you apply on the source, set the status on the job yourself."
+    OpportunityView.Dismissed -> "No dismissed jobs. Jobs you dismiss leave the inbox and can be restored here."
+}
+
+/**
+ * The backend deletes a record once neither a decision nor a status is left. Ask first when that loses an application
+ * history or a job that can no longer be added again.
+ */
+internal fun removalNeedsConfirmation(
+    decision: String, applicationStatus: String, listingLive: Boolean, change: OpportunityChange,
+): Boolean {
+    val none = Decision.None.wire
+    val leavesNothing = (change.decision ?: decision) == none && (change.applicationStatus ?: applicationStatus) == none
+    return leavesNothing && (applicationStatus != none || !listingLive)
+}
+
+internal fun removalWarning(listingLive: Boolean): String = "This deletes your record of the job and its history." +
+    if (listingLive) "" else " The listing is gone from the source, so the job cannot be added again."
+
+/** [recorded] is false when the failed change would have created the record. */
+internal fun changeFailureMessage(status: HttpStatusCode?, recorded: Boolean): String = when {
+    status == HttpStatusCode.NotFound && recorded -> "This record no longer exists. Tap Refresh."
+    status == HttpStatusCode.NotFound -> "This listing is no longer available, so it cannot be recorded. Tap Refresh."
+    else -> "Could not save this change. Try again."
+}

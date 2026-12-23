@@ -38,6 +38,7 @@ fun App(baseUrl: String, google: GoogleSignInLauncher) {
     val accounts = remember(baseUrl, client) { AccountApi(client, baseUrl) }
     val jobs = remember(baseUrl, client) { JobsApi(client, baseUrl) }
     val matching = remember(baseUrl, client) { MatchingApi(client, baseUrl) }
+    val opportunities = remember(baseUrl, client) { OpportunitiesApi(client, baseUrl) }
 
     MaterialTheme {
         Surface(Modifier.fillMaxSize()) {
@@ -60,7 +61,7 @@ fun App(baseUrl: String, google: GoogleSignInLauncher) {
                         TextButton(onClick = { attempt++ }, enabled = status != null) { Text("Check again") }
                     }
                 }
-                AccountPanel(accounts, jobs, matching, google, Modifier.weight(1f))
+                AccountPanel(accounts, jobs, opportunities, matching, google, Modifier.weight(1f))
             }
         }
     }

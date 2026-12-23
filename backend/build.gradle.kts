@@ -60,6 +60,7 @@ if (providers.gradleProperty("withMobileContract").orNull == "true") {
         source("../mobile/shared/src/commonMain/kotlin/jobs/agent/mobile/AccountApi.kt")
         source("../mobile/shared/src/commonMain/kotlin/jobs/agent/mobile/JobsApi.kt")
         source("../mobile/shared/src/commonMain/kotlin/jobs/agent/mobile/MatchingApi.kt")
+        source("../mobile/shared/src/commonMain/kotlin/jobs/agent/mobile/OpportunitiesApi.kt")
         source("../integration/MobileOverHttpTest.kt")
     }
 }

@@ -25,12 +25,15 @@ import jobs.agent.infrastructure.PostgresAccounts
 import jobs.agent.infrastructure.PostgresApiKeyVault
 import jobs.agent.infrastructure.PostgresDiscoveryStore
 import jobs.agent.infrastructure.PostgresMatchingStore
+import jobs.agent.infrastructure.PostgresOpportunityStore
 import jobs.agent.infrastructure.PostgresTaskQueue
 import jobs.agent.infrastructure.RedisRateLimiter
 import jobs.agent.matching.MatchingRuns
 import jobs.agent.matching.MatchingService
 import jobs.agent.matching.MatchingTaskHandler
 import jobs.agent.matching.matchingRoutes
+import jobs.agent.opportunities.OpportunityService
+import jobs.agent.opportunities.opportunityRoutes
 import jobs.agent.tasks.Worker
 import jobs.agent.testing.FakeHimalayas
 import jobs.agent.testing.ScriptedProvider
@@ -84,6 +87,7 @@ class MobileOverHttpTest {
                     apiV1 {
                         identityRoutes(google.verifier, accounts, SignInPolicy.Open)
                         discoveryRoutes(accounts, store, inbox, DiscoveryRuns(queue, store))
+                        opportunityRoutes(accounts, OpportunityService(PostgresOpportunityStore(db), registry))
                         matchingRoutes(accounts, matchingStore, AiAccounts(matchingStore, vault, matchingStore), matchingRuns)
                     }
                 }.start()
@@ -95,6 +99,7 @@ class MobileOverHttpTest {
                             val api = AccountApi(http, base)
                             val jobsApi = JobsApi(http, base)
                             val matchingApi = MatchingApi(http, base)
+                            val opportunitiesApi = OpportunitiesApi(http, base)
                             val first = api.exchange(google.token("user-one")).accessToken
                             val second = api.exchange(google.token("user-two")).accessToken
                             val p1 = Profile("First", "Developer", "RS")
@@ -165,10 +170,35 @@ class MobileOverHttpTest {
                             assertEquals(AiKeyState("missing", null), matchingApi.deleteAiKey(first).key)
                             assertEquals("key_missing", notReady())
 
+                            // Decisions and a hand-set status, from the inbox card to the record that outlives it.
+                            assertNull(card.opportunity)
+                            val saved = opportunitiesApi.track(first, card.id, OpportunityChange(decision = "saved"))
+                            assertEquals(card.applicationUrl, saved.listing?.applicationUrl)
+                            assertEquals(JobOpportunity(saved.id, "saved", "none"), jobsApi.jobs(first, JobView.Inbox).items.single().opportunity)
+                            val applied = opportunitiesApi.change(first, saved.id, OpportunityChange(applicationStatus = "applied"))
+                            assertEquals("saved" to "applied", applied?.let { it.decision to it.applicationStatus })
+                            assertEquals(applied, opportunitiesApi.opportunities(first, OpportunityView.Applications).items.single())
+                            assertEquals(listOf("applied", "saved"), opportunitiesApi.history(first, saved.id).map { it.value })
+                            suspend fun denied(call: suspend () -> Unit) = assertFailsWith<AccountRequestFailed> { call() }.status
+                            assertEquals(HttpStatusCode.NotFound, denied { opportunitiesApi.track(second, card.id, OpportunityChange(decision = "saved")) })
+                            assertEquals(HttpStatusCode.NotFound, denied { opportunitiesApi.change(second, saved.id, OpportunityChange(decision = "none")) })
+                            assertEquals(HttpStatusCode.NotFound, denied { opportunitiesApi.history(second, saved.id) })
+                            for (view in OpportunityView.entries) assertTrue(opportunitiesApi.opportunities(second, view).items.isEmpty())
+                            opportunitiesApi.change(first, saved.id, OpportunityChange(decision = "dismissed"))
+                            assertTrue(jobsApi.jobs(first, JobView.Inbox).items.isEmpty())
+                            db.connection.use { c -> c.createStatement().use { it.executeUpdate("UPDATE job_posting SET expires_at = now()") } }
+                            store.purgeExpired()
+                            val kept = opportunitiesApi.opportunities(first, OpportunityView.Dismissed).items.single()
+                            assertEquals(saved.id to "applied", kept.id to kept.applicationStatus)
+                            assertNull(kept.listing)
+                            assertNull(opportunitiesApi.change(first, saved.id, OpportunityChange("none", "none")))
+                            assertTrue(opportunitiesApi.opportunities(first, OpportunityView.Applications).items.isEmpty())
+
                             api.revoke(first)
                             assertEquals(HttpStatusCode.Unauthorized, assertFailsWith<AccountRequestFailed> { api.profile(first) }.status)
                             assertEquals(HttpStatusCode.Unauthorized, assertFailsWith<AccountRequestFailed> { jobsApi.jobs(first, JobView.Inbox) }.status)
                             assertEquals(HttpStatusCode.Unauthorized, assertFailsWith<AccountRequestFailed> { matchingApi.aiSettings(first) }.status)
+                            assertEquals(HttpStatusCode.Unauthorized, denied { opportunitiesApi.opportunities(first, OpportunityView.Saved) })
                             assertEquals(p2, api.profile(second))
                         }
                     }
